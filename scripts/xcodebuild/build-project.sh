@@ -189,8 +189,9 @@ pick_simulator() {
   local name_regex
   local udid
   for name_regex in "$@"; do
-    # sort the OS version numerically, a text sort would put "9.4" after "26.5". ties on the same
-    # OS version pick the last device name alphabetically.
+    # sort the OS version numerically, a text sort would put "9.4" after "26.5". a runtime made for
+    # one device (e.g. iOS-27-2-iPhone19-4) has its OS version but ranks below the plain runtime of
+    # that version. ties on the same runtime kind pick the last device name alphabetically.
     udid=$(xcrun simctl list devices available -j | "$jq_bin" -r --arg re "$name_regex" '
       [
         .devices
@@ -201,10 +202,11 @@ pick_simulator() {
         | {
             name: .name,
             udid: .udid,
-            version: ($runtime | sub(".*OS-"; "") | split("-") | map(tonumber? // 0))
+            version: ($runtime | sub(".*OS-"; "") | sub("-[^0-9].*$"; "") | split("-") | map(tonumber? // 0)),
+            plain: ($runtime | test("OS-[0-9]+(-[0-9]+)*$"))
           }
       ]
-      | sort_by([.version, .name])
+      | sort_by([.version, .plain, .name])
       | last // empty
       | .udid
     ')
