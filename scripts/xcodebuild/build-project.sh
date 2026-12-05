@@ -167,6 +167,57 @@ if [ ! -f "$REPO_ROOT/scripts/xcodebuild/build-project.sh" ]; then
 fi
 ERROR_CODE=0
 
+# prints the UDID of an available simulator on the newest runtime that has one, for the first
+# name regex with a match.
+#
+# a UDID always matches exactly one device. a name can be missing on the newest runtime, which
+# xcodebuild picks by default (e.g. "Apple TV 4K (3rd generation)" only on tvOS 26), or match
+# several devices (e.g. the same watch model on multiple watchOS runtimes).
+pick_simulator() {
+  local platform="$1"
+  shift
+
+  # prefer the repo-local jq
+  local jq_bin="jq"
+  if [ -x "$REPO_ROOT/bin/jq" ]; then
+    jq_bin="$REPO_ROOT/bin/jq"
+  elif ! command -v jq &>/dev/null; then
+    echo "🛑 jq not found. Install jq to pick a $platform simulator." >&2
+    return 1
+  fi
+
+  local name_regex
+  local udid
+  for name_regex in "$@"; do
+    # sort the OS version numerically, a text sort would put "9.4" after "26.5". ties on the same
+    # OS version pick the last device name alphabetically.
+    udid=$(xcrun simctl list devices available -j | "$jq_bin" -r --arg re "$name_regex" '
+      [
+        .devices
+        | to_entries[]
+        | .key as $runtime
+        | .value[]
+        | select(.isAvailable == true and (.name | test($re)))
+        | {
+            name: .name,
+            udid: .udid,
+            version: ($runtime | sub(".*OS-"; "") | split("-") | map(tonumber? // 0))
+          }
+      ]
+      | sort_by([.version, .name])
+      | last // empty
+      | .udid
+    ')
+    if [ -n "$udid" ]; then
+      echo "$udid"
+      return 0
+    fi
+  done
+
+  echo "🛑 No available $platform simulator found." >&2
+  return 1
+}
+
 PROJECT_DIR=$(dirname "$PROJECT_PATH")
 PROJECT=$(basename "$PROJECT_PATH")
 
@@ -202,8 +253,7 @@ echo "🚀 Build project: ${CYAN}$PROJECT${RESET}, scheme: ${CYAN}$SCHEME${RESET
 echo "${BOLD}Swift Version:${RESET} ${CYAN}$(swift --version 2>/dev/null | tr '\n' ' ')${RESET}"
 echo "${BOLD}Xcode Version:${RESET} ${CYAN}$(xcodebuild -version 2>&1 | tr '\n' ' ')${RESET}"
 echo "${BOLD}Available devices:${RESET}"
-DEVICES=$(xcrun simctl list devices available)
-echo "$DEVICES"
+xcrun simctl list devices available
 
 echo ""
 echo "ℹ️  ${CYAN}$PROJECT${RESET}, Scheme: ${CYAN}$SCHEME${RESET}, available destinations:"
@@ -222,9 +272,10 @@ fi
 
 # For iOS
 if [[ "$OS" == *"iOS"* ]]; then
-  SIMULATOR_NAME=$(echo "$DEVICES" | grep 'iPhone' | grep -Eo 'iPhone \d+' | sort -t ' ' -k 2 -nr | head -1 | sed 's/[[:space:]]*([[:xdigit:]-]\{36\}).*$//' | xargs)
+  # prefer the plain base model (e.g. "iPhone 17"), fall back to any iPhone
+  SIMULATOR_ID=$(pick_simulator iOS '^iPhone [0-9]+$' '^iPhone')
   PLATFORM="iOS Simulator"
-  DESTINATION="platform=$PLATFORM,name=$SIMULATOR_NAME"
+  DESTINATION="platform=$PLATFORM,id=$SIMULATOR_ID"
   # DESTINATION="generic/platform=iOS"
   echo ""
   echo "➡️  Building for ${CYAN}iOS ($CONFIGURATION)${RESET} on ${CYAN}$DESTINATION${RESET}..."
@@ -237,9 +288,10 @@ fi
 
 # For tvOS
 if [[ "$OS" == *"tvOS"* ]]; then
-  SIMULATOR_NAME=$(echo "$DEVICES" | grep 'Apple TV' | head -n 1 | sed 's/[[:space:]]*([[:xdigit:]-]\{36\}).*$//' | xargs)
+  # prefer Apple TV 4K, fall back to any Apple TV
+  SIMULATOR_ID=$(pick_simulator tvOS '^Apple TV 4K' '^Apple TV')
   PLATFORM="tvOS Simulator"
-  DESTINATION="platform=$PLATFORM,name=$SIMULATOR_NAME"
+  DESTINATION="platform=$PLATFORM,id=$SIMULATOR_ID"
   echo ""
   echo "➡️  Building for ${CYAN}tvOS ($CONFIGURATION)${RESET} on ${CYAN}$DESTINATION${RESET}..."
   if [ "$BEAUTIFY" = true ]; then
@@ -251,9 +303,9 @@ fi
 
 # For visionOS
 if [[ "$OS" == *"visionOS"* ]]; then
-  SIMULATOR_NAME=$(echo "$DEVICES" | grep "Apple Vision" | head -n 1 | sed 's/[[:space:]]*([[:xdigit:]-]\{36\}).*$//' | xargs)
+  SIMULATOR_ID=$(pick_simulator visionOS '^Apple Vision')
   PLATFORM="visionOS Simulator"
-  DESTINATION="platform=$PLATFORM,name=$SIMULATOR_NAME"
+  DESTINATION="platform=$PLATFORM,id=$SIMULATOR_ID"
   # DESTINATION="generic/platform=visionOS"
   echo ""
   echo "➡️  Building for ${CYAN}visionOS ($CONFIGURATION)${RESET} on ${CYAN}$DESTINATION${RESET}..."
@@ -266,10 +318,7 @@ fi
 
 # For watchOS
 if [[ "$OS" == *"watchOS"* ]]; then
-  # select the simulator by UDID instead of name: the same watch model can exist for multiple
-  # watchOS runtimes (standalone and paired to different iPhones), and a name-only destination
-  # can fail with "multiple devices matched the request".
-  SIMULATOR_ID=$(echo "$DEVICES" | grep "Apple Watch" | head -n 1 | grep -Eo '[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}' | head -n 1)
+  SIMULATOR_ID=$(pick_simulator watchOS '^Apple Watch')
   PLATFORM="watchOS Simulator"
   DESTINATION="platform=$PLATFORM,id=$SIMULATOR_ID"
   # DESTINATION="generic/platform=watchOS"
