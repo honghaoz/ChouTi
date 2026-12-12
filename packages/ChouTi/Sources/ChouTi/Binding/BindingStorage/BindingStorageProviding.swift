@@ -51,18 +51,18 @@ public protocol BindingStorageProviding {
 }
 
 private enum AssociateKey {
-  static var bindingStorageKey: UInt8 = 0
+  static let bindingStorageKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }
 
 public extension BindingStorageProviding {
 
   var bindingStorage: BindingStorage {
-    if let storage = objc_getAssociatedObject(self, &AssociateKey.bindingStorageKey) as? BindingStorage {
+    if let storage = objc_getAssociatedObject(self, AssociateKey.bindingStorageKey) as? BindingStorage {
       return storage
     }
 
     let storage = BindingStorage()
-    objc_setAssociatedObject(self, &AssociateKey.bindingStorageKey, storage, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(self, AssociateKey.bindingStorageKey, storage, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return storage
   }
 }

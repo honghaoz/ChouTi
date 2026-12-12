@@ -55,18 +55,18 @@ public protocol BindingObservationStorageProviding: AnyObject {
 }
 
 private enum AssociateKey {
-  static var bindingObservationStorageKey: UInt8 = 0
+  static let bindingObservationStorageKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }
 
 public extension BindingObservationStorageProviding {
 
   var bindingObservationStorage: BindingObservationStorage {
-    if let storage = objc_getAssociatedObject(self, &AssociateKey.bindingObservationStorageKey) as? BindingObservationStorage {
+    if let storage = objc_getAssociatedObject(self, AssociateKey.bindingObservationStorageKey) as? BindingObservationStorage {
       return storage
     }
 
     let storage = BindingObservationStorage()
-    objc_setAssociatedObject(self, &AssociateKey.bindingObservationStorageKey, storage, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(self, AssociateKey.bindingObservationStorageKey, storage, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return storage
   }
 }

@@ -126,7 +126,7 @@ enum InstanceMethodInterceptor {
   }
 
   enum AssociateKey {
-    static var state: UInt8 = 0
+    static let state = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   }
 
   private static let stateLock = NSLock()
@@ -137,12 +137,12 @@ enum InstanceMethodInterceptor {
       stateLock.unlock()
     }
 
-    if let existing = objc_getAssociatedObject(object, &AssociateKey.state) as? State {
+    if let existing = objc_getAssociatedObject(object, AssociateKey.state) as? State {
       return existing
     }
 
     let newState = State()
-    objc_setAssociatedObject(object, &AssociateKey.state, newState, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(object, AssociateKey.state, newState, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return newState
   }
 
@@ -282,7 +282,7 @@ enum InstanceMethodInterceptor {
 
   /// Invokes all hooks for a selector in registration order and ensures the original is called at most once.
   private static func invokeHooks(on object: AnyObject, selector: Selector, callOriginal: @escaping () -> Void) {
-    guard let state = objc_getAssociatedObject(object, &AssociateKey.state) as? State else {
+    guard let state = objc_getAssociatedObject(object, AssociateKey.state) as? State else {
       callOriginal()
       return
     }

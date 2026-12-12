@@ -42,11 +42,11 @@ import Foundation
 
  // usage
  private enum AssociateKey {
-   static var fooKey: UInt8 = 0
+   static let fooKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
  }
 
- fooObject.setAssociatedObject(someValue, for: &AssociateKey.fooKey)
- fooObject.getAssociatedObject(for: &AssociateKey.fooKey) as? SomeValueType
+ fooObject.setAssociatedObject(someValue, for: AssociateKey.fooKey)
+ fooObject.getAssociatedObject(for: AssociateKey.fooKey) as? SomeValueType
  ```
  */
 public protocol ObjectAssociatableType {}
@@ -89,11 +89,11 @@ public extension ObjectAssociatableType {
   /// Example:
   /// ```
   /// private enum AssociateKey {
-  ///   static var someKey: UInt8 = 0
+  ///   static let someKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   /// }
   ///
-  /// hostObject.setAssociatedObject(someValue, for: &AssociateKey.someKey)
-  /// hostObject.getAssociatedObject(for: &AssociateKey.someKey) as? SomeValueType
+  /// hostObject.setAssociatedObject(someValue, for: AssociateKey.someKey)
+  /// hostObject.getAssociatedObject(for: AssociateKey.someKey) as? SomeValueType
   /// ```
   ///
   /// - Parameters:
@@ -128,11 +128,11 @@ public extension ObjectAssociatableType {
   /// Example:
   /// ```
   /// private enum AssociateKey {
-  ///   static var someKey: UInt8 = 0
+  ///   static let someKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   /// }
   ///
-  /// hostObject.setAssociatedObject(someValue, for: &AssociateKey.someKey)
-  /// hostObject.getAssociatedObject(for: &AssociateKey.someKey) as? SomeValueType
+  /// hostObject.setAssociatedObject(someValue, for: AssociateKey.someKey)
+  /// hostObject.getAssociatedObject(for: AssociateKey.someKey) as? SomeValueType
   /// ```
   ///
   /// - Parameter pointer: A key pointer.
@@ -146,11 +146,11 @@ public extension ObjectAssociatableType {
   /// Example:
   /// ```
   /// private enum AssociateKey {
-  ///   static var someKey: UInt8 = 0
+  ///   static let someKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   /// }
   ///
-  /// hostObject.setWeakAssociatedObject(weakObject, for: &AssociateKey.someKey)
-  /// hostObject.getWeakAssociatedObject(for: &AssociateKey.someKey)
+  /// hostObject.setWeakAssociatedObject(weakObject, for: AssociateKey.someKey)
+  /// hostObject.getWeakAssociatedObject(for: AssociateKey.someKey)
   /// ```
   ///
   /// - Parameters:
@@ -170,11 +170,11 @@ public extension ObjectAssociatableType {
   /// Example:
   /// ```
   /// private enum AssociateKey {
-  ///   static var someKey: UInt8 = 0
+  ///   static let someKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   /// }
   ///
-  /// hostObject.setWeakAssociatedObject(weakObject, for: &AssociateKey.someKey)
-  /// let associatedObject: ObjectType? = hostObject.getWeakAssociatedObject(for: &AssociateKey.someKey)
+  /// hostObject.setWeakAssociatedObject(weakObject, for: AssociateKey.someKey)
+  /// let associatedObject: ObjectType? = hostObject.getWeakAssociatedObject(for: AssociateKey.someKey)
   /// ```
   ///
   /// - Parameter pointer: A key pointer.
@@ -190,31 +190,16 @@ public extension ObjectAssociatableType {
 //
 //   /**
 //    The key for `associatedObject`.
-//
-//    ```
-//    // can print address like this:
-//    let address = withUnsafePointer(to: &AssociateKey.associatedObjectKey) {
-//        return $0
-//    }
-//    print(address) // print memory address of x
-//    ```
-//
-//    Also tried with `static var associatedObjectKey: Void = ()` but it prints different memory address
-//    But it seems like the `associatedObject` works with `Void` type, no idea why.
-//
-//    Read more:
-//    https://stackoverflow.com/questions/42829907/why-unsaferawpointer-shows-different-result-when-function-signatures-differs-in
-//    https://developer.apple.com/swift/blog/?id=6
 //    */
-//   static var associatedObjectKey: UInt8 = 0
+//   static let associatedObjectKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 // }
 //
 // public extension ObjectAssociatableType {
 //
 //   /// A convenient associated object.
 //   var associatedObject: Any? {
-//     get { objc_getAssociatedObject(self, &AssociateKey.associatedObjectKey) }
-//     set { objc_setAssociatedObject(self, &AssociateKey.associatedObjectKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+//     get { objc_getAssociatedObject(self, AssociateKey.associatedObjectKey) }
+//     set { objc_setAssociatedObject(self, AssociateKey.associatedObjectKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
 //   }
 // }
 

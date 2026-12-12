@@ -59,18 +59,18 @@ extension NSObject: DeallocationNotifiable {}
 // MARK: - Private
 
 private enum AssociateKey {
-  static var tokenManagerKey: UInt8 = 0
+  static let tokenManagerKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }
 
 private extension DeallocationNotifiable {
 
   private var tokenManager: TokenManager {
-    if let manager = objc_getAssociatedObject(self, &AssociateKey.tokenManagerKey) as? TokenManager {
+    if let manager = objc_getAssociatedObject(self, AssociateKey.tokenManagerKey) as? TokenManager {
       return manager
     }
 
     let manager = TokenManager()
-    objc_setAssociatedObject(self, &AssociateKey.tokenManagerKey, manager, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(self, AssociateKey.tokenManagerKey, manager, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return manager
   }
 }
