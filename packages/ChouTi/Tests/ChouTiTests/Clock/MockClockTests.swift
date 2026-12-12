@@ -107,7 +107,6 @@ class MockClockTests: XCTestCase {
     wait(for: [expectation], timeout: 1)
 
     expect(clock.test.scheduledTasks.count) == 0
-    expect(clock.test.tokenStorage.count) == 0
   }
 
   func test_delay_cancelled() {
@@ -153,7 +152,6 @@ class MockClockTests: XCTestCase {
     expect(callIndexes) == [1, 2]
 
     expect(clock.test.scheduledTasks.count) == 0
-    expect(clock.test.tokenStorage.count) == 0
   }
 
   func test_delay_on_queue() {
@@ -183,15 +181,13 @@ class MockClockTests: XCTestCase {
     }
 
     expect(clock.test.scheduledTasks.count) == 3
-    expect(clock.test.tokenStorage.count) == 0
 
     clock.advance(by: 1)
 
     wait(for: [expectation], timeout: 1)
 
-    expect(callIndexes) == [1, 3, 2]
+    expect(callIndexes) == [1, 2, 3]
     expect(clock.test.scheduledTasks.count) == 0
-    expect(clock.test.tokenStorage.count) == 0
   }
 
   func test_advanceBy_pastTask_runsTaskAtItsTime() {
@@ -274,6 +270,20 @@ class MockClockTests: XCTestCase {
     expect(taskTimes) == [3]
   }
 
+  func test_advance_negativeDelay_runsTaskAtCurrentTime() {
+    // given: a task whose delay is negative
+    let clock = MockClock(currentTime: 10)
+    var taskTimes: [TimeInterval] = []
+    clock.delay(-5, queue: .main) { taskTimes.append(clock.now()) }
+
+    // when: the clock moves
+    clock.advance(by: 1)
+
+    // then: the task runs at the time the step starts from, since the time never moves backward
+    expect(taskTimes) == [10]
+    expect(clock.now()) == 11
+  }
+
   func test_advance_taskCancelsLaterTask_doesNotRunIt() {
     // given: a task that cancels another one, due later in the same step
     let clock = MockClock()
@@ -288,5 +298,68 @@ class MockClockTests: XCTestCase {
     // then: the cancelled task doesn't run
     expect(didRun) == false
     expect(clock.test.scheduledTasks.count) == 0
+  }
+
+  func test_advance_taskOnAnotherQueue_runsInOrderAtItsTime() {
+    // given: tasks that alternate between the main queue and another queue
+    let clock = MockClock()
+    let queue = DispatchQueue.make(label: "test")
+    var runs: [String] = []
+    let record = { runs.append("\(DispatchQueue.currentQueueLabel) at \(clock.now()), main thread: \(Thread.isMainThread)") }
+    clock.delay(1, queue: queue, block: record)
+    clock.delay(2, queue: .main, block: record)
+    clock.delay(3, queue: queue, block: record)
+
+    // when: one step goes past all of them
+    clock.advance(by: 4)
+
+    // then: each task ran on its own queue, in order and at its own time, before the step ended
+    expect(runs) == [
+      "test at 1.0, main thread: false",
+      "com.apple.main-thread at 2.0, main thread: true",
+      "test at 3.0, main thread: false",
+    ]
+    expect(clock.now()) == 4
+    expect(clock.test.scheduledTasks.count) == 0
+  }
+
+  func test_advance_taskOnAnotherQueue_changesScheduledTasks() {
+    // given: a task on another queue that cancels a later task and schedules a new one
+    let clock = MockClock()
+    let queue = DispatchQueue.make(label: "test")
+    var runs: [String] = []
+    let token = clock.delay(2, queue: .main) { runs.append("cancelled at \(clock.now())") }
+    clock.delay(1, queue: queue) {
+      token.cancel()
+      clock.delay(2, queue: queue) { runs.append("new at \(clock.now())") }
+    }
+
+    // when: one step goes past all of them
+    clock.advance(by: 4)
+
+    // then: the step follows the changes
+    expect(runs) == ["new at 3.0"]
+    expect(clock.test.scheduledTasks.count) == 0
+  }
+
+  func test_advance_fromAnotherQueue() {
+    // given: a task for the queue that advances the clock, and one for the main queue
+    let clock = MockClock()
+    let queue = DispatchQueue.make(label: "test")
+    let expectation = XCTestExpectation(description: "the step ended")
+    var runs: [String] = []
+    clock.delay(1, queue: .main) { runs.append("\(DispatchQueue.currentQueueLabel) at \(clock.now())") }
+    clock.delay(2, queue: queue) { runs.append("\(DispatchQueue.currentQueueLabel) at \(clock.now())") }
+
+    // when: the other queue advances the clock while the main queue is free
+    queue.async {
+      clock.advance(by: 3)
+      expectation.fulfill()
+    }
+    wait(for: [expectation], timeout: 10)
+
+    // then: each task ran on its own queue, in order and at its own time
+    expect(runs) == ["com.apple.main-thread at 1.0", "test at 2.0"]
+    expect(clock.now()) == 3
   }
 }
