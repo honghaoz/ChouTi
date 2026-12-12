@@ -193,4 +193,100 @@ class MockClockTests: XCTestCase {
     expect(clock.test.scheduledTasks.count) == 0
     expect(clock.test.tokenStorage.count) == 0
   }
+
+  func test_advanceBy_pastTask_runsTaskAtItsTime() {
+    // given: a task due in the middle of a step
+    let clock = MockClock(currentTime: 10)
+    var taskTimes: [TimeInterval] = []
+    clock.delay(1, queue: .main) { taskTimes.append(clock.now()) }
+
+    // when: the step goes past the task's time
+    clock.advance(by: 4)
+
+    // then: the task reads its own time, and the clock ends at the end of the step
+    expect(taskTimes) == [11]
+    expect(clock.now()) == 14
+  }
+
+  func test_advanceTo_pastTask_runsTaskAtItsTime() {
+    // given: a task due in the middle of a step
+    let clock = MockClock(currentTime: 10)
+    var taskTimes: [TimeInterval] = []
+    clock.delay(1, queue: .main) { taskTimes.append(clock.now()) }
+
+    // when: the step goes past the task's time
+    clock.advance(to: 14)
+
+    // then: the task reads its own time, and the clock ends at the end of the step
+    expect(taskTimes) == [11]
+    expect(clock.now()) == 14
+  }
+
+  func test_advance_taskSchedulesTask_runsItAtItsTime() {
+    // the times to advance to, which all end at 4
+    let steps: [[TimeInterval]] = [
+      [4],
+      [1, 4],
+      [2, 4],
+      [1, 2, 3, 4],
+    ]
+
+    for times in steps {
+      // given: a task that schedules another one, which is due before a task that is already scheduled
+      let clock = MockClock()
+      var runs: [String] = []
+      clock.delay(1, queue: .main) {
+        runs.append("first at \(clock.now())")
+        clock.delay(2, queue: .main) { runs.append("second at \(clock.now())") }
+      }
+      clock.delay(4, queue: .main) { runs.append("third at \(clock.now())") }
+
+      // when: the clock moves to the same time in different steps
+      for time in times {
+        clock.advance(to: time)
+      }
+
+      // then: every task runs in order at its own time, however the steps are sliced
+      expect(runs, "steps: \(times)") == ["first at 1.0", "second at 3.0", "third at 4.0"]
+      expect(clock.test.scheduledTasks.count) == 0
+    }
+  }
+
+  func test_advance_taskSchedulesTaskAfterStep_keepsItScheduled() {
+    // given: a task that schedules another one, due after the step
+    let clock = MockClock()
+    var taskTimes: [TimeInterval] = []
+    clock.delay(1, queue: .main) {
+      clock.delay(2, queue: .main) { taskTimes.append(clock.now()) }
+    }
+
+    // when: the step ends before the second task's time
+    clock.advance(by: 2)
+
+    // then: the second task waits for its time, which counts from the first task's time
+    expect(taskTimes) == []
+    expect(try clock.test.scheduledTasks.first.unwrap().0) == 3
+
+    // when: a later step goes past it
+    clock.advance(by: 2)
+
+    // then: it runs at its time
+    expect(taskTimes) == [3]
+  }
+
+  func test_advance_taskCancelsLaterTask_doesNotRunIt() {
+    // given: a task that cancels another one, due later in the same step
+    let clock = MockClock()
+    var didRun = false
+    var token: CancellableToken?
+    clock.delay(1, queue: .main) { token?.cancel() }
+    token = clock.delay(2, queue: .main) { didRun = true }
+
+    // when: the step goes past both
+    clock.advance(by: 3)
+
+    // then: the cancelled task doesn't run
+    expect(didRun) == false
+    expect(clock.test.scheduledTasks.count) == 0
+  }
 }

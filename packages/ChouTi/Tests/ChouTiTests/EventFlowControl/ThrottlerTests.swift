@@ -153,6 +153,31 @@ class ThrottlerTests: XCTestCase {
     expect(receivedValues) == [1, 3, 5, 6] // the value is appended immediately
   }
 
+  func test_latest_invokeImmediately_nextFireCountsFromLastFire() {
+    // the times to advance to before the last call, which all end at 1.5
+    let steps: [[TimeInterval]] = [[1.5], [1, 1.5]]
+
+    for times in steps {
+      // given: a throttler that fired at once, with a second block due an interval later
+      let clock = MockClock()
+      ClockProvider.current = clock
+      let throttler = Throttler(interval: 1, latest: true, invokeImmediately: true, queue: .main)
+      var fires: [String] = []
+      throttler.throttle { fires.append("a at \(clock.now())") }
+      throttler.throttle { fires.append("b at \(clock.now())") }
+
+      // when: the time goes past the second block's time, then a third block comes
+      for time in times {
+        clock.advance(to: time)
+      }
+      throttler.throttle { fires.append("c at \(clock.now())") }
+      clock.advance(to: 2)
+
+      // then: the third block fires an interval after the second one, however the steps are sliced
+      expect(fires, "steps: \(times)") == ["a at 0.0", "b at 1.0", "c at 2.0"]
+    }
+  }
+
   func test_first() {
     let throttler = Throttler(interval: 0.1, latest: false, queue: .main)
 
