@@ -115,11 +115,11 @@ while [[ "$#" -gt 0 ]]; do
     ;;
   --beautify)
     if [ -z "$2" ] || [[ "$2" == "--"* ]]; then
-      # No value provided, default to true
+      # no value provided, default to true
       BEAUTIFY=true
       shift # past option
     else
-      # Value provided
+      # value provided
       if [[ "$2" != "true" ]] && [[ "$2" != "false" ]]; then
         echo "🛑 Invalid value for --beautify: $2. Must be 'true' or 'false'" >&2
         exit 1
@@ -191,7 +191,7 @@ pick | boot | build | test | all | shutdown) ;;
   ;;
 esac
 
-# Phases run as separate processes (CI steps), so they only support a single
+# phases run as separate processes (CI steps), so they only support a single
 # OS per invocation.
 if [ "$PHASE" != "all" ]; then
   if [[ "$OS" == *" "* ]]; then
@@ -222,7 +222,7 @@ if ls -d "$PACKAGE_PATH"/*.xcworkspace >/dev/null 2>&1 || ls -d "$PACKAGE_PATH"/
   exit 1
 fi
 
-# The default scheme is the package name from Package.swift (the auto generated 
+# the default scheme is the package name from Package.swift (the auto generated 
 # scheme is named after the package, not the directory). Falls back to the directory 
 # name when the manifest name cannot be parsed.
 if [ -z "$SCHEME" ]; then
@@ -326,14 +326,14 @@ pick_device() {
   local device_info=""
   case "$os" in
   iOS)
-    # Prefer the plain base model (for example "iPhone 17"), fall back to any iPhone.
+    # prefer the plain base model (for example "iPhone 17"), fall back to any iPhone.
     device_info=$(pick_simulator '^iPhone [0-9]+$')
     if [ -z "$device_info" ]; then
       device_info=$(pick_simulator '^iPhone')
     fi
     ;;
   tvOS)
-    # Prefer Apple TV 4K when present, fall back to any Apple TV.
+    # prefer Apple TV 4K when present, fall back to any Apple TV.
     device_info=$(pick_simulator '^Apple TV 4K')
     if [ -z "$device_info" ]; then
       device_info=$(pick_simulator '^Apple TV')
@@ -379,7 +379,7 @@ load_state() {
   fi
   # shellcheck disable=SC1090
   source "$STATE_FILE"
-  # Guard against reusing a stale state file from a different platform, for
+  # guard against reusing a stale state file from a different platform, for
   # example running '--os iOS --phase build' after a tvOS pick.
   if [ "$TEST_PACKAGE_OS" != "$expected_os" ]; then
     echo "🛑 Saved destination is for $TEST_PACKAGE_OS, expected $expected_os. Run the pick phase first."
@@ -420,7 +420,7 @@ phase_build() {
   load_state "$1"
   echo "🔨 Building for testing on ${CYAN}$DEVICE_NAME ($DEVICE_OS_VERSION)${RESET}..."
   local start=$SECONDS
-  # Building for a simulator destination does not require the device to be
+  # building for a simulator destination does not require the device to be
   # booted. xcodebuild uses the current directory (the package) as the
   # container, no -workspace or -project is passed.
   cd "$PACKAGE_PATH"
@@ -443,13 +443,13 @@ phase_test() {
     # bootstatus -b boots the device if the boot phase was skipped or failed,
     # otherwise it waits for the in-flight boot to finish.
     xcrun simctl bootstatus "$DEVICE_UDID" -b
-    # Emit the boot wait before running tests: test output can produce enough
+    # emit the boot wait before running tests: test output can produce enough
     # annotations to hit GitHub's 10-per-step cap, which would drop this one.
     local boot_wait=$((SECONDS - start))
     notice "test os=$CURRENT_OS boot_wait_s=$boot_wait"
     echo "✅ Simulator ready (waited ${boot_wait}s)"
 
-    # Set CI environment variables inside the simulator, so tests can detect
+    # set CI environment variables inside the simulator, so tests can detect
     # CI. These will be inherited by all processes including test runners.
     local ci_value="${CI:-false}"
     local continuous_integration_value="${CONTINUOUS_INTEGRATION:-false}"
@@ -476,7 +476,7 @@ phase_test() {
       test_runner_env+=("TEST_RUNNER_$name=${!name}")
     fi
   done
-  # A layer change on a thread without a run loop, such as a GCD queue's, outside an explicit
+  # a layer change on a thread without a run loop, such as a GCD queue's, outside an explicit
   # CATransaction opens an implicit transaction that commits only when the thread exits, during a
   # later test, and removes the animations that test checks. This makes Core Animation abort where
   # such a transaction opens, so the test that opens it crashes at its own line.
@@ -541,9 +541,23 @@ fi
 for os in $OS; do
   echo ""
   echo "➡️  Running tests for $os..."
-  # chain in a subshell so a failed phase short-circuits the rest for this
-  # OS without aborting the loop over the remaining OSes
-  (phase_pick "$os" && phase_boot "$os" && phase_build "$os" && phase_test "$os") || ERROR_CODE=$?
+  # run the phases in a subshell, so a failed command ends this OS without
+  # aborting the loop over the remaining OSes. Bash ignores set -e in a command
+  # whose status is checked with || or if, and a failed build would go on to
+  # test what an earlier build left behind, so the status is read from $?
+  set +e
+  (
+    set -e
+    phase_pick "$os"
+    phase_boot "$os"
+    phase_build "$os"
+    phase_test "$os"
+  )
+  os_status=$?
+  set -e
+  if [ $os_status -ne 0 ]; then
+    ERROR_CODE=$os_status
+  fi
 done
 
 if [ $ERROR_CODE -ne 0 ]; then
