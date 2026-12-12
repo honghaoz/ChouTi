@@ -338,7 +338,7 @@ extension InstanceMethodInterceptor {
     arg: Any?,
     callOriginal: @escaping (Any?) -> Void
   ) {
-    guard let state = objc_getAssociatedObject(object, &AssociateKey.state) as? State else {
+    guard let state = objc_getAssociatedObject(object, AssociateKey.state) as? State else {
       callOriginal(arg)
       return
     }

@@ -56,15 +56,15 @@ public protocol UniquelyIdentifiable {
 }
 
 private enum AssociateKey {
-  static var uniqueIdentifierKey: UInt8 = 0
+  static let uniqueIdentifierKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 }
 
 public extension UniquelyIdentifiable {
 
   var uniqueIdentifier: String {
-    objc_getAssociatedObject(self, &AssociateKey.uniqueIdentifierKey) as? String ?? {
+    objc_getAssociatedObject(self, AssociateKey.uniqueIdentifierKey) as? String ?? {
       let uuid = UUID().uuidString
-      objc_setAssociatedObject(self, &AssociateKey.uniqueIdentifierKey, uuid, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      objc_setAssociatedObject(self, AssociateKey.uniqueIdentifierKey, uuid, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       return uuid
     }()
   }
