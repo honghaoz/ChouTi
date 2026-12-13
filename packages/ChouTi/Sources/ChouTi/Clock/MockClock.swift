@@ -47,7 +47,8 @@ import Foundation
 /// ```
 ///
 /// - Important: A task runs on its own queue, and the clock waits for it before it goes on. So a task for another queue
-///   must not wait for the queue that advances the clock, such as with `DispatchQueue.main.sync`, which deadlocks.
+///   must be able to finish while the queue that advances the clock is blocked. It deadlocks if it waits for that queue,
+///   such as with `DispatchQueue.main.sync`, or if its own queue targets that queue.
 public class MockClock: Clock {
 
   private var currentTime: TimeInterval = 0
