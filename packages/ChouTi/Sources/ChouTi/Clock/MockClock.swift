@@ -46,15 +46,13 @@ import Foundation
 /// clock.now() // 4
 /// ```
 ///
-/// - Important: This applies to the tasks for the queue that advances the clock. A task for another queue is dispatched
-///   to that queue at its time, and the clock doesn't wait for it, so it can read a later time.
+/// - Important: A task runs on its own queue, and the clock waits for it before it goes on. So a task for another queue
+///   must be able to finish while the queue that advances the clock is blocked. It deadlocks if it waits for that queue,
+///   such as with `DispatchQueue.main.sync`, or if its own queue targets that queue.
 public class MockClock: Clock {
 
   private var currentTime: TimeInterval = 0
   private var scheduledTasks: [(TimeInterval, ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>)] = []
-
-  /// A temporary storage for tokens to avoid the tasks being cancelled.
-  private var tokenStorage: [ObjectIdentifier: ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>] = [:]
 
   public init(currentTime: TimeInterval = 0) {
     ChouTi.assert(currentTime >= 0, "currentTime must be greater than or equal to 0")
@@ -106,14 +104,19 @@ public class MockClock: Clock {
     while let (fireTime, token) = scheduledTasks.first, fireTime <= endTime {
       scheduledTasks.removeFirst()
       currentTime = max(currentTime, fireTime) // a task with a negative delay is due in the past
-      let (task, queue) = token.value
 
-      tokenStorage[ObjectIdentifier(token)] = token // keep the task alive
-
-      queue.asyncIfNeeded { [weak self] in
-        task.perform()
-
-        self?.tokenStorage[ObjectIdentifier(token)] = nil
+      // the token cancels its task when it deallocates, so keep it until the task ends
+      withExtendedLifetime(token) {
+        let (task, queue) = token.value
+        if DispatchQueue.isOnQueue(queue) {
+          task.perform()
+        } else {
+          // wait for the task, so that only one queue uses the clock at a time. `queue.sync` would run the task on this
+          // thread, such as the main thread for a background queue, and the thread sanitizer doesn't see `task.wait()`.
+          let group = DispatchGroup()
+          queue.async(group: group, execute: task)
+          group.wait()
+        }
       }
     }
 
@@ -137,10 +140,6 @@ public class MockClock: Clock {
 
     var scheduledTasks: [(TimeInterval, ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>)] {
       host.scheduledTasks
-    }
-
-    var tokenStorage: [ObjectIdentifier: ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>] {
-      host.tokenStorage
     }
   }
 
