@@ -3,9 +3,6 @@
 # first run can warm the machine and the second run can be timed.
 name: cloud-agent benchmark
 on:
-  push:
-    branches:
-      - cursor/cloud-agent-ci-benchmark-ae3f
   pull_request:
   workflow_dispatch:
 
