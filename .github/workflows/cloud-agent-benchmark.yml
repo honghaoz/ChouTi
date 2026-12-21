@@ -1,0 +1,78 @@
+# Temporary benchmark for the cloud-agent-macos runner.
+# It repeats the pull-request lint and test jobs on that runner so the
+# first run can warm the machine and the second run can be timed.
+name: cloud-agent benchmark
+on:
+  push:
+    branches:
+      - cursor/cloud-agent-ci-benchmark-ae3f
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TERM: xterm-256color
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: cloud-agent-macos
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Bootstrap
+        uses: ./.github/actions/bootstrap
+      - name: Lint
+        run: make lint
+
+  test-macos:
+    name: Test (macOS)
+    runs-on: cloud-agent-macos
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Bootstrap
+        uses: ./.github/actions/bootstrap
+      - name: Resolve packages of "ChouTi"
+        working-directory: packages/ChouTi
+        run: ../../scripts/retry.sh swift package resolve
+      - name: Test package "ChouTi" with coverage
+        run: make test-codecov -C packages/ChouTi
+      - name: Resolve packages of "ChouTiTest"
+        working-directory: packages/ChouTiTest
+        run: ../../scripts/retry.sh swift package resolve
+      - name: Test package "ChouTiTest" with coverage
+        run: make test-codecov -C packages/ChouTiTest
+      - name: Test the import grouping of "scripts/imports"
+        run: scripts/swift-package/test-package.sh --package scripts/imports --summary "${GITHUB_STEP_SUMMARY:-}"
+
+  test:
+    name: Test
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS, visionOS, watchOS]
+    timeout-minutes: 30
+    runs-on: cloud-agent-macos
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Bootstrap
+        uses: ./.github/actions/bootstrap
+      - name: Pick simulator
+        run: make test-ci OS=${{ matrix.platform }} PHASE=pick -C packages/ChouTi
+      - name: Build for testing
+        run: make test-ci OS=${{ matrix.platform }} PHASE=build -C packages/ChouTi
+      - name: Test
+        timeout-minutes: 15
+        run: make test-ci OS=${{ matrix.platform }} PHASE=test -C packages/ChouTi
+      - name: Shut down simulator
+        if: ${{ always() }}
+        continue-on-error: true
+        run: make test-ci OS=${{ matrix.platform }} PHASE=shutdown -C packages/ChouTi
