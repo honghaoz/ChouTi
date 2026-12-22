@@ -162,6 +162,9 @@ class Expression_OptionalTests: XCTestCase {
 
 class Expression_OptionalFailureMessageTests: FailureCapturingTestCase {
 
+  /// An implicitly unwrapped property with an overloaded name, as in `value(forKey:)`.
+  private var value: Int!
+
   // MARK: - Nil
 
   func test_nil_any() {
@@ -280,6 +283,26 @@ class Expression_OptionalFailureMessageTests: FailureCapturingTestCase {
     // then: a mismatch fails
     expression == String.self
     assertFailure(expectedMessage: #"failed - expect "Swift.Int" to be type "Swift.String""#)
+  }
+
+  // MARK: - Implicitly Unwrapped Optional
+
+  func test_implicitlyUnwrappedOptional_comparison() {
+    // given: a nil implicitly unwrapped property
+    value = nil
+
+    // then: a comparison fails without unwrapping the value
+    expect(value) > 2
+    assertFailure(expectedMessage: #"failed - expect "nil" to be greater than "2""#)
+
+    expect(value) < 2
+    assertFailure(expectedMessage: #"failed - expect "nil" to be less than "2""#)
+
+    expect(value) >= 2
+    assertFailure(expectedMessage: #"failed - expect "nil" to be greater than or equal to "2""#)
+
+    expect(value) <= 2
+    assertFailure(expectedMessage: #"failed - expect "nil" to be less than or equal to "2""#)
   }
 }
 

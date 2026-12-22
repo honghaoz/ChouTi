@@ -139,29 +139,24 @@ public extension Expression {
 
 // MARK: - Comparison Operators
 
-// disfavored, otherwise `expect(value) > 10 + 3 + 0.75` is slow to compile
 public extension Expression {
 
   /// Operator overload for `>` (greater than).
-  @_disfavoredOverload
   static func > <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beGreaterThan(rhs))
   }
 
   /// Operator overload for `<` (less than).
-  @_disfavoredOverload
   static func < <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beLessThan(rhs))
   }
 
   /// Operator overload for `>=` (greater than or equal).
-  @_disfavoredOverload
   static func >= <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beGreaterThanOrEqual(to: rhs))
   }
 
   /// Operator overload for `<=` (less than or equal).
-  @_disfavoredOverload
   static func <= <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beLessThanOrEqual(to: rhs))
   }
