@@ -31,7 +31,7 @@
 import ChouTiTest
 import XCTest
 
-class Expression_OptionalTests: FailureCapturingTestCase {
+class Expression_OptionalTests: XCTestCase {
 
   // MARK: - Nil
 
@@ -40,16 +40,9 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     let value: Any? = 1
     let nilValue: Any? = nil
 
-    // then: a match passes
+    // then: both match
     expect(value) != nil
     expect(nilValue) == nil
-
-    // then: a mismatch fails
-    expect(value) == nil
-    assertFailure(expectedMessage: #"failed - expect "1" to be nil"#)
-
-    expect(nilValue) != nil
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
   }
 
   func test_nil_protocol() {
@@ -57,16 +50,9 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     let value: FooDelegate? = Foo()
     let nilValue: FooDelegate? = nil
 
-    // then: a match passes
+    // then: both match
     expect(value) != nil
     expect(nilValue) == nil
-
-    // then: a mismatch fails
-    expect(value) == nil
-    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
-
-    expect(nilValue) != nil
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
   }
 
   func test_nil_class() {
@@ -74,16 +60,9 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     let value: Foo? = Foo()
     let nilValue: Foo? = nil
 
-    // then: a match passes
+    // then: both match
     expect(value) != nil
     expect(nilValue) == nil
-
-    // then: a mismatch fails
-    expect(value) == nil
-    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
-
-    expect(nilValue) != nil
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
   }
 
   func test_nil_closure() {
@@ -91,16 +70,9 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     let value: (() -> Void)? = {}
     let nilValue: (() -> Void)? = nil
 
-    // then: a match passes
+    // then: both match
     expect(value) != nil
     expect(nilValue) == nil
-
-    // then: a mismatch fails
-    expect(value) == nil
-    assertFailure(expectedMessage: #"failed - expect "(Function)" to be nil"#)
-
-    expect(nilValue) != nil
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
   }
 
   func test_nil_nestedOptional() {
@@ -109,37 +81,22 @@ class Expression_OptionalTests: FailureCapturingTestCase {
 
     // then: it's nil
     expect(value) == nil
-
-    expect(value) != nil
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
   }
 
   // MARK: - Stored Expression
 
   func test_storedExpression_nil() {
-    // given: a stored expression of an optional
+    // given: stored expressions of optionals
     let value: Int? = 4
+    let nilValue: Int? = nil
     let expression = expect(value)
+    let nilExpression = expect(nilValue)
 
-    // then: it supports nil expectations
+    // then: they support nil expectations
     expression != nil
     expression.toNot(beNil())
-
-    expression == nil
-    assertFailure(expectedMessage: #"failed - expect "4" to be nil"#)
-  }
-
-  func test_storedExpression_beNil() {
-    // given: a stored expression of a nil optional
-    let value: Int? = nil
-    let expression = expect(value)
-
-    // then: it supports nil expectations
-    expression == nil
-    expression.to(beNil())
-
-    expression.toNot(beNil())
-    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+    nilExpression == nil
+    nilExpression.to(beNil())
   }
 
   func test_storedExpression_equal() {
@@ -152,9 +109,6 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     expression != 5
     expression.to(beEqual(to: 4))
     expression.toNot(beEqual(to: 5))
-
-    expression.to(beEqual(to: 5))
-    assertFailure(expectedMessage: #"failed - expect "4" to be equal to "5""#)
   }
 
   func test_storedExpression_comparison() {
@@ -167,9 +121,6 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     expression >= 4
     expression < 5
     expression <= 4
-
-    expression > 5
-    assertFailure(expectedMessage: #"failed - expect "4" to be greater than "5""#)
   }
 
   func test_storedExpression_identical() {
@@ -182,9 +133,6 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     expression === foo
     expression !== Foo()
     expression !== nil
-
-    expression === nil
-    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
   }
 
   func test_storedExpression_type() {
@@ -195,9 +143,6 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     // then: it supports type expectations
     expression == Int.self
     expression != String.self
-
-    expression == String.self
-    assertFailure(expectedMessage: #"failed - expect "Swift.Int" to be type "Swift.String""#)
   }
 
   // MARK: - Literals
@@ -212,6 +157,129 @@ class Expression_OptionalTests: FailureCapturingTestCase {
     expect(optionalValue) != 10 + 3 + 2 + 0.75
     expect(value) == 10 + 3 + 2 + 1 + 0.75
     expect(value) > 10 + 3 + 2 + 0.75
+  }
+}
+
+class Expression_OptionalFailureMessageTests: FailureCapturingTestCase {
+
+  // MARK: - Nil
+
+  func test_nil_any() {
+    // given: an optional of a type that isn't `Equatable`
+    let value: Any? = 1
+    let nilValue: Any? = nil
+
+    // then: a mismatch fails
+    expect(value) == nil
+    assertFailure(expectedMessage: #"failed - expect "1" to be nil"#)
+
+    expect(nilValue) != nil
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  func test_nil_protocol() {
+    // given: an optional delegate
+    let value: FooDelegate? = Foo()
+    let nilValue: FooDelegate? = nil
+
+    // then: a mismatch fails
+    expect(value) == nil
+    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
+
+    expect(nilValue) != nil
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  func test_nil_class() {
+    // given: an optional object
+    let value: Foo? = Foo()
+    let nilValue: Foo? = nil
+
+    // then: a mismatch fails
+    expect(value) == nil
+    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
+
+    expect(nilValue) != nil
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  func test_nil_closure() {
+    // given: an optional closure
+    let value: (() -> Void)? = {}
+    let nilValue: (() -> Void)? = nil
+
+    // then: a mismatch fails
+    expect(value) == nil
+    assertFailure(expectedMessage: #"failed - expect "(Function)" to be nil"#)
+
+    expect(nilValue) != nil
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  func test_nil_nestedOptional() {
+    // given: a nested optional that holds nil
+    let value: Int?? = .some(nil)
+
+    // then: a mismatch fails
+    expect(value) != nil
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  // MARK: - Stored Expression
+
+  func test_storedExpression_nil() {
+    // given: stored expressions of optionals
+    let value: Int? = 4
+    let nilValue: Int? = nil
+    let expression = expect(value)
+    let nilExpression = expect(nilValue)
+
+    // then: a mismatch fails
+    expression == nil
+    assertFailure(expectedMessage: #"failed - expect "4" to be nil"#)
+
+    nilExpression.toNot(beNil())
+    assertFailure(expectedMessage: #"failed - expect "nil" to not be nil"#)
+  }
+
+  func test_storedExpression_equal() {
+    // given: a stored expression of an optional
+    let value: Int? = 4
+    let expression = expect(value)
+
+    // then: a mismatch fails
+    expression.to(beEqual(to: 5))
+    assertFailure(expectedMessage: #"failed - expect "4" to be equal to "5""#)
+  }
+
+  func test_storedExpression_comparison() {
+    // given: a stored expression of an optional
+    let value: Int? = 4
+    let expression = expect(value)
+
+    // then: a mismatch fails
+    expression > 5
+    assertFailure(expectedMessage: #"failed - expect "4" to be greater than "5""#)
+  }
+
+  func test_storedExpression_identical() {
+    // given: a stored expression of an optional object
+    let value: Foo? = Foo()
+    let expression = expect(value)
+
+    // then: a mismatch fails
+    expression === nil
+    assertFailure(expectedMessage: #"failed - expect "Foo" to be nil"#)
+  }
+
+  func test_storedExpression_type() {
+    // given: a stored expression of an optional type
+    let value: Any.Type? = Int.self
+    let expression = expect(value)
+
+    // then: a mismatch fails
+    expression == String.self
+    assertFailure(expectedMessage: #"failed - expect "Swift.Int" to be type "Swift.String""#)
   }
 }
 
