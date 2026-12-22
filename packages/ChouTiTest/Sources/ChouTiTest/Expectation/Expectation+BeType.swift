@@ -77,7 +77,7 @@ public extension Expression where T == Any.Type {
 }
 
 // `rhs` is non-optional so that `== nil` and `!= nil` only match the `BeNilExpectation` overloads.
-public extension OptionalExpression where T == Any.Type {
+public extension Expression where T == Any.Type? {
 
   /// Expect the type to be exactly the expected type. A `nil` type fails the expectation.
   static func == (lhs: Self, rhs: Any.Type) {

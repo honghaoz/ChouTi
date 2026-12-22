@@ -57,9 +57,9 @@ public func beIdentical<T: AnyObject>(to value: T?) -> BeIdenticalOptionalExpect
   BeIdenticalOptionalExpectation(value: value)
 }
 
-public extension OptionalExpression {
+public extension Expression {
 
-  static func === (lhs: Self, rhs: T?) where T: AnyObject {
+  static func === <Wrapped: AnyObject>(lhs: Self, rhs: Wrapped?) where T == Wrapped? {
     if let rhs {
       lhs.to(BeIdenticalOptionalExpectation(value: rhs))
     } else {
@@ -67,7 +67,7 @@ public extension OptionalExpression {
     }
   }
 
-  static func !== (lhs: Self, rhs: T?) where T: AnyObject {
+  static func !== <Wrapped: AnyObject>(lhs: Self, rhs: Wrapped?) where T == Wrapped? {
     if let rhs {
       lhs.toNot(BeIdenticalOptionalExpectation(value: rhs))
     } else {
