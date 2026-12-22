@@ -59,10 +59,13 @@ public func beEqual<T>(to value: T) -> BeEqualExpectation<T> {
 
 public extension Expression {
 
+  // disfavored so that `== nil` and `!= nil` use `BeNilExpectation` when `T` is an optional
+  @_disfavoredOverload
   static func == (lhs: Self, rhs: T) where T: Equatable {
     lhs.to(BeEqualExpectation(value: rhs))
   }
 
+  @_disfavoredOverload
   static func != (lhs: Self, rhs: T) where T: Equatable {
     lhs.toNot(BeEqualExpectation(value: rhs))
   }

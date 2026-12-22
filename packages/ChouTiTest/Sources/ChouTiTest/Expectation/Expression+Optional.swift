@@ -1,5 +1,5 @@
 //
-//  OptionalExpression.swift
+//  Expression+Optional.swift
 //  ChouTi
 //
 //  Created by Honghao Zhang on 10/15/23.
@@ -30,35 +30,16 @@
 
 import XCTest
 
-/// An expression that can be evaluated.
-public struct OptionalExpression<T> {
+// MARK: - Expression of Optional
 
-  /// The value getter.
-  let value: () -> T?
-
-  /// The error thrown.
-  let thrownError: Error?
-
-  /// The human readable description of the expression.
-  let description: () -> String?
-
-  let file: StaticString
-
-  let line: UInt
-
-  init(value: @escaping () -> T?, thrownError: Error?, description: @escaping () -> String?, file: StaticString, line: UInt) {
-    self.value = value
-    self.thrownError = thrownError
-    self.description = description
-    self.file = file
-    self.line = line
-  }
+public extension Expression {
 
   // MARK: - OptionalExpectation (To)
 
   /// Evaluate the expression with an expectation.
+  ///
   /// - Parameter expectation: The expectation to evaluate.
-  public func to(_ expectation: some OptionalExpectation<T, Never>) {
+  func to<Wrapped>(_ expectation: some OptionalExpectation<Wrapped, Never>) where T == Wrapped? {
     if let thrownError {
       XCTFail("expect not to throw error: \"\(thrownError)\"", file: file, line: line)
       return
@@ -77,8 +58,9 @@ public struct OptionalExpression<T> {
   // MARK: - OptionalExpectation (To Not)
 
   /// Evaluate the expression to **not** meet the expectation.
+  ///
   /// - Parameter expectation: The expectation to evaluate.
-  public func toNot(_ expectation: some OptionalExpectation<T, Never>) {
+  func toNot<Wrapped>(_ expectation: some OptionalExpectation<Wrapped, Never>) where T == Wrapped? {
     if let thrownError {
       XCTFail("expect not to throw error: \"\(thrownError)\"", file: file, line: line)
       return
@@ -99,8 +81,9 @@ public struct OptionalExpression<T> {
   /// Evaluate the expression with a regular (non-optional) expectation.
   ///
   /// The optional value will be automatically unwrapped. If the value is nil, the expectation fails.
+  ///
   /// - Parameter expectation: The expectation to evaluate.
-  public func to(_ expectation: some Expectation<T, Never>) {
+  func to<Wrapped>(_ expectation: some Expectation<Wrapped, Never>) where T == Wrapped? {
     if let thrownError {
       XCTFail("expect not to throw error: \"\(thrownError)\"", file: file, line: line)
       return
@@ -130,8 +113,9 @@ public struct OptionalExpression<T> {
   /// Evaluate the expression to **not** meet a regular (non-optional) expectation.
   ///
   /// The optional value will be automatically unwrapped. If the value is nil, the expectation succeeds.
+  ///
   /// - Parameter expectation: The expectation to evaluate.
-  public func toNot(_ expectation: some Expectation<T, Never>) {
+  func toNot<Wrapped>(_ expectation: some Expectation<Wrapped, Never>) where T == Wrapped? {
     if let thrownError {
       XCTFail("expect not to throw error: \"\(thrownError)\"", file: file, line: line)
       return
@@ -155,25 +139,25 @@ public struct OptionalExpression<T> {
 
 // MARK: - Comparison Operators
 
-public extension OptionalExpression {
+public extension Expression {
 
   /// Operator overload for `>` (greater than).
-  static func > (lhs: Self, rhs: T) where T: Comparable {
+  static func > <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beGreaterThan(rhs))
   }
 
   /// Operator overload for `<` (less than).
-  static func < (lhs: Self, rhs: T) where T: Comparable {
+  static func < <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beLessThan(rhs))
   }
 
   /// Operator overload for `>=` (greater than or equal).
-  static func >= (lhs: Self, rhs: T) where T: Comparable {
+  static func >= <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beGreaterThanOrEqual(to: rhs))
   }
 
   /// Operator overload for `<=` (less than or equal).
-  static func <= (lhs: Self, rhs: T) where T: Comparable {
+  static func <= <Wrapped: Comparable>(lhs: Self, rhs: Wrapped) where T == Wrapped? {
     lhs.to(beLessThanOrEqual(to: rhs))
   }
 }

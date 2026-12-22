@@ -68,13 +68,13 @@ public func beNil<T>() -> BeNilExpectation<T> {
   nil
 }
 
-public extension OptionalExpression {
+public extension Expression {
 
-  static func == (lhs: Self, rhs: BeNilExpectation<T>) {
+  static func == <Wrapped>(lhs: Self, rhs: BeNilExpectation<Wrapped>) where T == Wrapped? {
     lhs.to(rhs)
   }
 
-  static func != (lhs: Self, rhs: BeNilExpectation<T>) {
+  static func != <Wrapped>(lhs: Self, rhs: BeNilExpectation<Wrapped>) where T == Wrapped? {
     lhs.toNot(rhs)
   }
 }
