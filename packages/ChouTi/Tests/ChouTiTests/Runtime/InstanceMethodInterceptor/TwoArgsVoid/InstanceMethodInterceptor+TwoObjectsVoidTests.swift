@@ -49,6 +49,13 @@ class InstanceMethodInterceptor_TwoObjectsVoidTests: XCTestCase {
     @objc dynamic func move(_ from: Int, to: Int) {}
 
     @objc dynamic func remove(_ key: String) {}
+
+    private(set) var runCallCount = 0
+
+    @objc dynamic func run(_ key: String?, completion: (() -> Void)?) {
+      runCallCount += 1
+      completion?()
+    }
   }
 
   private let selector = #selector(TestObject.add(_:forKey:))
@@ -169,6 +176,65 @@ class InstanceMethodInterceptor_TwoObjectsVoidTests: XCTestCase {
       expect(assertionMessage) == message
       expect(object_getClass(object) === TestObject.self) == true
     }
+  }
+
+  func test_intercept_nilArgument_nonOptionalType() {
+    // given: a block that expects non-optional arguments of the types that `nil` casts to
+    let object = TestObject()
+    var hookCallCount = 0
+    object.intercept(selector: #selector(TestObject.run(_:completion:))) { (_, _, _: AnyObject, _: Any, _) in
+      hookCallCount += 1
+    }
+    var assertionMessages: [String] = []
+    Assert.setTestAssertionFailureHandler { message, _, _, _, _ in
+      assertionMessages.append(message)
+    }
+    defer { Assert.resetTestAssertionFailureHandler() }
+
+    // when: the method is called with `nil` for either argument
+    object.run(nil, completion: {})
+    object.run("key", completion: nil)
+
+    // then: it asserts without running the block
+    expect(assertionMessages) == ["intercept arg type mismatch", "intercept arg type mismatch"]
+    expect(hookCallCount) == 0
+  }
+
+  func test_intercept_blockArgument() {
+    // given: a method with a block argument, intercepted with the argument as an object
+    let object = TestObject()
+    var hookCallCount = 0
+    object.intercept(selector: #selector(TestObject.run(_:completion:))) { (_, _, key: String?, completion: AnyObject?, callOriginal) in
+      hookCallCount += 1
+      callOriginal(key, completion)
+    }
+
+    // when: the method is called
+    var completionCallCount = 0
+    object.run("key") { completionCallCount += 1 }
+
+    // then: the original method gets the block
+    expect(hookCallCount) == 1
+    expect(object.runCallCount) == 1
+    expect(completionCallCount) == 1
+  }
+
+  func test_intercept_blockArgument_functionType() {
+    // given: a method with a block argument
+    let object = TestObject()
+    var assertionMessage: String?
+    Assert.setTestAssertionFailureHandler { message, _, _, _, _ in
+      assertionMessage = message
+    }
+    defer { Assert.resetTestAssertionFailureHandler() }
+
+    // when: it's intercepted with the argument as a function type, then called
+    object.intercept(selector: #selector(TestObject.run(_:completion:))) { (_, _, _: String?, _: (@convention(block) () -> Void)?, _) in }
+    object.run("key", completion: {})
+
+    // then: it asserts, and the original method still runs
+    expect(assertionMessage) == "intercept can't pass a block argument as a function type, use AnyObject? instead"
+    expect(object.runCallCount) == 1
   }
 
   func test_intercept_mismatchedArgument() {

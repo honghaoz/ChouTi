@@ -51,14 +51,20 @@ extension InstanceMethodInterceptor {
       return SimpleCancellableToken(cancel: { _ in })
     }
 
+    guard supportsArgument(at: 0, of: selector, on: object, as: Arg1.self),
+          supportsArgument(at: 1, of: selector, on: object, as: Arg2.self)
+    else {
+      return SimpleCancellableToken(cancel: { _ in })
+    }
+
     return interceptWithArg(
       object,
       selector: selector,
       argumentCount: 2,
       block: { object, selector, arguments, callOriginal in
         guard let arguments = arguments as? Arguments,
-              let arg1 = arguments.first as Any? as? Arg1,
-              let arg2 = arguments.second as Any? as? Arg2
+              let arg1 = cast(arguments.first, to: Arg1.self),
+              let arg2 = cast(arguments.second, to: Arg2.self)
         else {
           ChouTi.assertFailure("intercept arg type mismatch", metadata: [
             "selector": NSStringFromSelector(selector),
@@ -88,6 +94,15 @@ extension InstanceMethodInterceptor {
       }
       return String(cString: type).hasPrefix("@")
     }
+  }
+
+  /// Casts an argument to the type that the block expects.
+  private static func cast<Arg>(_ object: AnyObject?, to type: Arg.Type) -> Arg? {
+    // `nil` casts to `AnyObject` and `Any` as `NSNull`, which the original method would then get
+    if object == nil, !(type is OptionalProtocol.Type) {
+      return nil
+    }
+    return object as Any? as? Arg
   }
 
   /// Bridges an argument, optional or not, to an object.

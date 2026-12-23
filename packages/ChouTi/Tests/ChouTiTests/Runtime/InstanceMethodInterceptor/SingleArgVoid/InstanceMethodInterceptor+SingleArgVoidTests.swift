@@ -77,6 +77,13 @@ class InstanceMethodInterceptor_SingleArgVoidTests: XCTestCase {
     @objc dynamic func withOptionalNumber(_ number: NSNumber?) {
       optionalNumberCallCount += 1
     }
+
+    private(set) var blockCallCount = 0
+
+    @objc dynamic func withBlock(_ block: (() -> Void)?) {
+      blockCallCount += 1
+      block?()
+    }
   }
 
   private struct MismatchCase {
@@ -239,6 +246,43 @@ class InstanceMethodInterceptor_SingleArgVoidTests: XCTestCase {
     object.withSize(CGSize(width: 1, height: 2))
     expect(hookCount) == 0
     expect(object.sizeCallCount) == 1
+  }
+
+  func test_singleArg_block() {
+    // given: a method with a block argument, intercepted with the argument as an object
+    let object = TypeTestObject()
+    var hookCallCount = 0
+    object.intercept(selector: #selector(TypeTestObject.withBlock(_:))) { (_, _, block: AnyObject?, callOriginal) in
+      hookCallCount += 1
+      callOriginal(block)
+    }
+
+    // when: the method is called
+    var blockCallCount = 0
+    object.withBlock { blockCallCount += 1 }
+
+    // then: the original method gets the block
+    expect(hookCallCount) == 1
+    expect(object.blockCallCount) == 1
+    expect(blockCallCount) == 1
+  }
+
+  func test_singleArg_block_functionType() {
+    // given: a method with a block argument
+    let object = TypeTestObject()
+    var assertionMessage: String?
+    Assert.setTestAssertionFailureHandler { message, _, _, _, _ in
+      assertionMessage = message
+    }
+    defer { Assert.resetTestAssertionFailureHandler() }
+
+    // when: it's intercepted with the argument as a function type, then called
+    object.intercept(selector: #selector(TypeTestObject.withBlock(_:))) { (_, _, _: (@convention(block) () -> Void)?, _) in }
+    object.withBlock {}
+
+    // then: it asserts, and the original method still runs
+    expect(assertionMessage) == "intercept can't pass a block argument as a function type, use AnyObject? instead"
+    expect(object.blockCallCount) == 1
   }
 
   func test_singleArg_typeMismatch_triggersAssertion_nonKVO() {

@@ -86,6 +86,10 @@ extension InstanceMethodInterceptor {
 
   /// Intercepts a void, single-argument instance method on the given object.
   static func intercept<Arg>(_ object: AnyObject, selector: Selector, block: @escaping InstanceMethodInvokeBlockWithArg<Arg>) -> CancellableToken {
+    guard supportsArgument(at: 0, of: selector, on: object, as: Arg.self) else {
+      return SimpleCancellableToken(cancel: { _ in })
+    }
+
     let erasedBlock: InstanceMethodInvokeBlockWithArgAny = { object, selector, arg, callOriginal in
       let optionalType = Arg.self as? OptionalProtocol.Type
       let callOriginalTyped: (Arg) -> Void = { value in
@@ -195,6 +199,37 @@ extension InstanceMethodInterceptor {
       "argType": String(describing: Arg.self),
     ])
     return SimpleCancellableToken(cancel: { _ in })
+  }
+
+  /// Returns whether an argument of a method can be passed as a type, and asserts if it can't.
+  ///
+  /// An Objective-C block can be passed as an object, such as `AnyObject?`, but doesn't cast to a Swift function type.
+  ///
+  /// - Parameters:
+  ///   - index: The index of the argument, after self and _cmd.
+  ///   - selector: The selector of the method.
+  ///   - object: The object that has the method.
+  ///   - type: The type to pass the argument as.
+  /// - Returns: `false` if the argument is a block and the type can't hold it.
+  static func supportsArgument<Arg>(at index: UInt32, of selector: Selector, on object: AnyObject, as type: Arg.Type) -> Bool { // swiftformat:disable:this opaqueGenericParameters
+    guard let method = class_getInstanceMethod(object_getClass(object), selector),
+          let encoding = method_copyArgumentType(method, index + 2)
+    else {
+      return true
+    }
+    defer {
+      free(encoding)
+    }
+
+    let block: @convention(block) () -> Void = {}
+    guard String(cString: encoding).hasPrefix("@?"), !(unsafeBitCast(block, to: AnyObject.self) is Arg) else {
+      return true
+    }
+    ChouTi.assertFailure("intercept can't pass a block argument as a function type, use AnyObject? instead", metadata: [
+      "selector": NSStringFromSelector(selector),
+      "argType": String(describing: type),
+    ])
+    return false
   }
 
   /// Intercepts a void instance method with arguments on the given object.
