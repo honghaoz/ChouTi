@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Unreleased
+
+- Framework `ChouTi`:
+  - Added support for void methods with two object arguments to `NSObject.intercept(selector:block:)`.
+
 ## [0.0.11](https://github.com/honghaoz/ChouTi/releases/tag/0.0.11) (2026-08-09)
 
 - Framework `ChouTi`:

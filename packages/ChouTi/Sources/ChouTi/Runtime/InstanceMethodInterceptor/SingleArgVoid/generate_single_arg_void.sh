@@ -229,7 +229,7 @@ generate_dispatch_block() {
     local swift_type="$ENTRY_TYPE"
     cat <<EOF
     if Arg.self == ${swift_type}.self {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -252,7 +252,7 @@ EOF
 
     cat <<EOF
     if ${condition} {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
