@@ -551,17 +551,12 @@ enum InstanceMethodInterceptor {
   /// Tracks how many KVO instances are using each original class/selector pair. Guarded by `kvoSwizzleLock`.
   static var kvoInstanceCallbackCounts: [String: Int] = [:]
 
-  /// Combines the class that implements the method + selector into a stable dictionary key.
+  /// Combines the method + selector into a stable dictionary key.
   ///
-  /// Classes that inherit a method share its implementation, so they must share its swizzle too. Otherwise, restoring the
-  /// method for one class would remove the swizzle of another.
+  /// Classes that inherit a method share it, so they must share its swizzle too. Otherwise, restoring the method for one
+  /// class would remove the swizzle of another.
   static func methodKey(originalClass: AnyClass, selector: Selector) -> String {
-    let method = class_getInstanceMethod(originalClass, selector)
-    var implementingClass: AnyClass = originalClass
-    while let superclass = class_getSuperclass(implementingClass), class_getInstanceMethod(superclass, selector) == method {
-      implementingClass = superclass
-    }
-    return "\(NSStringFromClass(implementingClass))|\(NSStringFromSelector(selector))"
+    "\(String(describing: class_getInstanceMethod(originalClass, selector)))|\(NSStringFromSelector(selector))"
   }
 
   /// Swizzles the original class method when KVO has already swizzled the instance.
