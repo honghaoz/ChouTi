@@ -31,7 +31,7 @@
 import Foundation
 import ObjectiveC
 
-/// Type-erased Optional handling used by the single-arg interceptor.
+/// Type-erased Optional handling used by the interceptors with arguments.
 ///
 /// The interceptor erases arguments to `Any?` for dispatch. When the original
 /// `Arg` is an `Optional<Wrapped>`, we still need to:
@@ -41,7 +41,7 @@ import ObjectiveC
 ///
 /// Swift doesn't expose these operations for `Optional` generically, so this
 /// protocol provides a small runtime shim.
-private protocol OptionalProtocol {
+protocol OptionalProtocol {
 
   static var wrappedType: Any.Type { get }
 
@@ -86,6 +86,10 @@ extension InstanceMethodInterceptor {
 
   /// Intercepts a void, single-argument instance method on the given object.
   static func intercept<Arg>(_ object: AnyObject, selector: Selector, block: @escaping InstanceMethodInvokeBlockWithArg<Arg>) -> CancellableToken {
+    guard supportsArgument(at: 0, of: selector, on: object, as: Arg.self) else {
+      return SimpleCancellableToken(cancel: { _ in })
+    }
+
     let erasedBlock: InstanceMethodInvokeBlockWithArgAny = { object, selector, arg, callOriginal in
       let optionalType = Arg.self as? OptionalProtocol.Type
       let callOriginalTyped: (Arg) -> Void = { value in
@@ -133,7 +137,7 @@ extension InstanceMethodInterceptor {
     }
 
     if Arg.self is OptionalProtocol.Type {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -144,7 +148,7 @@ extension InstanceMethodInterceptor {
 
     // BEGIN GENERATED SINGLE ARG DISPATCH
     if Arg.self == Int.self {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -153,7 +157,7 @@ extension InstanceMethodInterceptor {
       )
     }
     if Arg.self == Bool.self {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -162,7 +166,7 @@ extension InstanceMethodInterceptor {
       )
     }
     if Arg.self == CGSize.self {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -171,7 +175,7 @@ extension InstanceMethodInterceptor {
       )
     }
     if Arg.self == CGRect.self {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -180,7 +184,7 @@ extension InstanceMethodInterceptor {
       )
     }
     if Arg.self is AnyObject.Type {
-      return interceptSingleArg(
+      return interceptWithArg(
         object,
         selector: selector,
         block: erasedBlock,
@@ -197,10 +201,51 @@ extension InstanceMethodInterceptor {
     return SimpleCancellableToken(cancel: { _ in })
   }
 
-  /// Intercepts a void, single-argument instance method on the given object.
-  private static func interceptSingleArg(
+  /// Returns whether an argument of a method can be passed as a type, and asserts if it can't.
+  ///
+  /// An Objective-C block can be passed as an object, such as `AnyObject?`, but doesn't cast to a Swift function type.
+  ///
+  /// - Parameters:
+  ///   - index: The index of the argument, after self and _cmd.
+  ///   - selector: The selector of the method.
+  ///   - object: The object that has the method.
+  ///   - type: The type to pass the argument as.
+  /// - Returns: `false` if the argument is a block and the type can't hold it.
+  static func supportsArgument<Arg>(at index: UInt32, of selector: Selector, on object: AnyObject, as type: Arg.Type) -> Bool { // swiftformat:disable:this opaqueGenericParameters
+    guard let method = class_getInstanceMethod(object_getClass(object), selector),
+          let encoding = method_copyArgumentType(method, index + 2)
+    else {
+      return true
+    }
+    defer {
+      free(encoding)
+    }
+
+    let block: @convention(block) () -> Void = {}
+    guard String(cString: encoding).hasPrefix("@?"), !(unsafeBitCast(block, to: AnyObject.self) is Arg) else {
+      return true
+    }
+    ChouTi.assertFailure("intercept can't cast a block argument to the expected type, use AnyObject? instead", metadata: [
+      "selector": NSStringFromSelector(selector),
+      "argType": String(describing: type),
+    ])
+    return false
+  }
+
+  /// Intercepts a void instance method with arguments on the given object.
+  ///
+  /// - Parameters:
+  ///   - object: The object to intercept the method on.
+  ///   - selector: The selector to intercept.
+  ///   - argumentCount: The number of arguments the method takes. Several arguments are passed to the block as one value.
+  ///   - block: The block to call when the method is invoked.
+  ///   - addSubclassOverride: Overrides the method in the dynamic subclass, for an object that KVO doesn't observe.
+  ///   - swizzleOriginalMethod: Swizzles the method of the original class, for an object that KVO observes.
+  /// - Returns: A cancellable token that can be used to cancel the interception.
+  static func interceptWithArg(
     _ object: AnyObject,
     selector: Selector,
+    argumentCount: Int = 1,
     block: @escaping InstanceMethodInvokeBlockWithArgAny,
     addSubclassOverride: (_ subclass: AnyClass, _ originalClass: AnyClass, _ selector: Selector) -> Void,
     swizzleOriginalMethod: (_ originalClass: AnyClass, _ selector: Selector) -> Void
@@ -237,8 +282,8 @@ extension InstanceMethodInterceptor {
       return SimpleCancellableToken(cancel: { _ in })
     }
 
-    guard isVoidSingleArgMethod(originalMethod) else {
-      ChouTi.assertFailure("intercept only supports void methods with one arg", metadata: [
+    guard isVoidMethod(originalMethod, argumentCount: argumentCount) else {
+      ChouTi.assertFailure("intercept only supports void methods with \(argumentCount == 1 ? "one arg" : "\(argumentCount) args")", metadata: [
         "selector": NSStringFromSelector(selector),
         "class": NSStringFromClass(originalClass),
       ])
@@ -298,7 +343,7 @@ extension InstanceMethodInterceptor {
     return token
   }
 
-  /// Removes a previously registered single-argument hook and cleans up swizzling if it's the last hook.
+  /// Removes a previously registered hook with arguments and cleans up swizzling if it's the last hook.
   private static func removeHookWithArg(from object: AnyObject, selector: Selector, token: ValueCancellableToken<InstanceMethodInvokeBlockWithArgAny>) {
     let state = state(for: object)
     guard var hooks = state.hookBlocksBySelectorWithArg[selector] else {
@@ -331,7 +376,7 @@ extension InstanceMethodInterceptor {
     state.originalClass = nil
   }
 
-  /// Invokes all hooks for a selector with a single argument in registration order and ensures the original is called at most once.
+  /// Invokes all hooks for a selector with arguments in registration order and ensures the original is called at most once.
   static func invokeHooksWithAnyArg(
     on object: AnyObject,
     selector: Selector,
@@ -372,9 +417,10 @@ extension InstanceMethodInterceptor {
     }
   }
 
-  /// Validates if a method is a void, single-argument method.
-  private static func isVoidSingleArgMethod(_ method: Method) -> Bool {
-    guard method_getNumberOfArguments(method) == 3 else {
+  /// Validates if a method is void and takes a number of arguments.
+  private static func isVoidMethod(_ method: Method, argumentCount: Int) -> Bool {
+    // the first two arguments are self and _cmd
+    guard method_getNumberOfArguments(method) == argumentCount + 2 else {
       return false
     }
 
@@ -387,15 +433,13 @@ extension InstanceMethodInterceptor {
     }
 
     guard let selfType = method_copyArgumentType(method, 0),
-          let cmdType = method_copyArgumentType(method, 1),
-          let argType = method_copyArgumentType(method, 2)
+          let cmdType = method_copyArgumentType(method, 1)
     else {
       return false
     }
     defer {
       free(selfType)
       free(cmdType)
-      free(argType)
     }
 
     return String(cString: selfType) == "@" && String(cString: cmdType) == ":"

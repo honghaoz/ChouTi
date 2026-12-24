@@ -122,6 +122,20 @@ class InstanceMethodInterceptorTests: XCTestCase {
     }
   }
 
+  class ResolvingTestObject: NSObject {
+    static var resolvedSelectors: [Selector] = []
+
+    override class func resolveInstanceMethod(_ selector: Selector!) -> Bool {
+      resolvedSelectors.append(selector)
+      return super.resolveInstanceMethod(selector)
+    }
+  }
+
+  final class ResolvingTestObjectSubclass: ResolvingTestObject {
+    @objc dynamic var value = 0
+    @objc dynamic func foo() {}
+  }
+
   // MARK: - Non-KVO
 
   func test_singleSelector_singleHook() {
@@ -383,7 +397,7 @@ class InstanceMethodInterceptorTests: XCTestCase {
     }
 
     // then the assertion should be thrown
-    expect(assertionMessage) == "intercept only supports one signature per selector; existing single-arg hook found"
+    expect(assertionMessage) == "intercept only supports one signature per selector; existing hook with arguments found"
     expect(getClassName(object)) == originalClassName
 
     // when call the method
@@ -1148,6 +1162,51 @@ class InstanceMethodInterceptorTests: XCTestCase {
 
     observation.invalidate()
     expect(getClassName(baseObject)) == baseOriginalClassName
+  }
+
+  func test_KVO_inheritedMethod_twoClasses() {
+    // given: a base instance and an instance of a subclass that inherits the method, both observed, then intercepted
+    let selector = #selector(TestObject.foo)
+    let originalIMP = methodImplementation(TestObject.self, selector)
+    let object = TestObject()
+    let subclassObject = TestObjectSelectorSubclass()
+    let observations = [object, subclassObject].map { $0.observe(\.value) { _, _ in } }
+    var hookCallCount = 0
+    let token = object.intercept(selector: selector) { _, _, callOriginal in callOriginal() }
+    let subclassToken = subclassObject.intercept(selector: selector) { _, _, callOriginal in
+      hookCallCount += 1
+      callOriginal()
+    }
+
+    // when: the base instance's interception is cancelled
+    token.cancel()
+    subclassObject.foo()
+
+    // then: the subclass instance is still intercepted
+    expect(hookCallCount) == 1
+    expect(subclassObject.fooCallCount) == 1
+
+    // when: the subclass instance's interception is cancelled
+    subclassToken.cancel()
+
+    // then: the original method is back
+    expect(methodImplementation(TestObject.self, selector)) == originalIMP
+    observations.forEach { $0.invalidate() }
+  }
+
+  func test_KVO_doesNotResolveMethodOnSuperclass() {
+    // given: an observed object with a method that its superclass doesn't have
+    let selector = #selector(ResolvingTestObjectSubclass.foo)
+    let object = ResolvingTestObjectSubclass()
+    let observation = object.observe(\.value) { _, _ in }
+
+    // when: the method is intercepted, then cancelled
+    let token = object.intercept(selector: selector) { _, _, callOriginal in callOriginal() }
+    token.cancel()
+
+    // then: the superclass isn't asked to resolve the method, which would run its code while the swizzle is locked
+    expect(ResolvingTestObject.resolvedSelectors.contains(selector)) == false
+    observation.invalidate()
   }
 
   func test_KVO_multipleSelectors() {

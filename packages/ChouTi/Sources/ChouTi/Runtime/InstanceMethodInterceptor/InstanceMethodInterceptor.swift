@@ -33,8 +33,10 @@ import ObjectiveC
 
 public typealias InstanceMethodInvokeBlock = (_ object: AnyObject, _ selector: Selector, _ callOriginal: @escaping () -> Void) -> Void
 public typealias InstanceMethodInvokeBlockWithArg<Arg> = (_ object: AnyObject, _ selector: Selector, _ arg: Arg, _ callOriginal: @escaping (Arg) -> Void) -> Void
+public typealias InstanceMethodInvokeBlockWithTwoArgs<Arg1, Arg2> = (_ object: AnyObject, _ selector: Selector, _ arg1: Arg1, _ arg2: Arg2, _ callOriginal: @escaping (Arg1, Arg2) -> Void) -> Void
 
 // NOTE: Single-arg void interceptors live under Runtime/InstanceMethodInterceptor/SingleArgVoid.
+// NOTE: Two-arg void interceptors live under Runtime/InstanceMethodInterceptor/TwoArgsVoid.
 
 public extension NSObject {
 
@@ -69,6 +71,32 @@ public extension NSObject {
   /// - Returns: A cancellable token that can be used to cancel the interception.
   @discardableResult
   func intercept<Arg>(selector: Selector, block: @escaping InstanceMethodInvokeBlockWithArg<Arg>) -> CancellableToken { // swiftformat:disable:this opaqueGenericParameters
+    InstanceMethodInterceptor.intercept(self, selector: selector, block: block)
+  }
+
+  /// Intercepts a void instance method with two object arguments on this object.
+  ///
+  /// Either argument can be optional. Swift types that bridge to an object, such as `String`, are supported.
+  ///
+  /// This method could be called on the same selector multiple times, the block will be called in the order of the calls.
+  ///
+  /// The interceptor receives a `callOriginal` callback that invokes the original implementation. If multiple interceptors
+  /// are registered for the same selector, all interceptors run regardless of whether any of them calls `callOriginal`.
+  /// The original implementation is executed at most once per invocation.
+  ///
+  /// Example:
+  /// ```swift
+  /// layer.intercept(selector: #selector(CALayer.add(_:forKey:))) { (_, _, animation: CAAnimation, key: String?, callOriginal) in
+  ///   callOriginal(animation, key)
+  /// }
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - selector: The selector to intercept. The selector must be a void method with two object arguments.
+  ///   - block: The block to call when the method is invoked. The block will be called with the object, the selector, the arguments, and a callback to call the original method.
+  /// - Returns: A cancellable token that can be used to cancel the interception.
+  @discardableResult
+  func intercept<Arg1, Arg2>(selector: Selector, block: @escaping InstanceMethodInvokeBlockWithTwoArgs<Arg1, Arg2>) -> CancellableToken { // swiftformat:disable:this opaqueGenericParameters
     InstanceMethodInterceptor.intercept(self, selector: selector, block: block)
   }
 }
@@ -117,7 +145,7 @@ enum InstanceMethodInterceptor {
     var originalClass: AnyClass?
     /// Hooks registered for each selector on this instance.
     var hookBlocksBySelector: [Selector: HookBlocks] = [:]
-    /// Hooks registered for each selector (single-argument) on this instance.
+    /// Hooks registered for each selector with arguments on this instance. Two arguments are passed as one value.
     var hookBlocksBySelectorWithArg: [Selector: HookBlocksWithArg] = [:]
     /// Track selectors swizzled via KVO path for cleanup.
     var kvoSwizzledSelectors: Set<Selector> = []
@@ -189,7 +217,7 @@ enum InstanceMethodInterceptor {
     }
 
     guard state.hookBlocksBySelectorWithArg[selector] == nil else {
-      ChouTi.assertFailure("intercept only supports one signature per selector; existing single-arg hook found", metadata: [
+      ChouTi.assertFailure("intercept only supports one signature per selector; existing hook with arguments found", metadata: [
         "selector": NSStringFromSelector(selector),
         "class": NSStringFromClass(originalClass),
       ])
@@ -505,7 +533,7 @@ enum InstanceMethodInterceptor {
   /// the wrong original IMP.
   ///
   /// A caller performing a transaction must hold this lock across the whole unit of work:
-  /// - `intercept` (and `interceptSingleArg`) hold it across `swizzleOriginalMethod` + `incrementKVOCallbackCount`.
+  /// - `intercept` (and `interceptWithArg`) hold it across `swizzleOriginalMethod` + `incrementKVOCallbackCount`.
   /// - `decrementKVOCallbackCount` holds it across the decrement + restore.
   ///
   /// `swizzleOriginalMethod` and `incrementKVOCallbackCount` therefore do not lock internally, they assume it is held.
@@ -523,9 +551,12 @@ enum InstanceMethodInterceptor {
   /// Tracks how many KVO instances are using each original class/selector pair. Guarded by `kvoSwizzleLock`.
   static var kvoInstanceCallbackCounts: [String: Int] = [:]
 
-  /// Combines class + selector into a stable dictionary key.
+  /// Combines the method + selector into a stable dictionary key.
+  ///
+  /// Classes that inherit a method share it, so they must share its swizzle too. Otherwise, restoring the method for one
+  /// class would remove the swizzle of another.
   static func methodKey(originalClass: AnyClass, selector: Selector) -> String {
-    "\(NSStringFromClass(originalClass))|\(NSStringFromSelector(selector))"
+    "\(String(describing: class_getInstanceMethod(originalClass, selector)))|\(NSStringFromSelector(selector))"
   }
 
   /// Swizzles the original class method when KVO has already swizzled the instance.
@@ -573,7 +604,7 @@ enum InstanceMethodInterceptor {
   /// Decrement KVO usage count and restore the original method when it reaches zero.
   ///
   /// Acquires `kvoSwizzleLock` for the whole decrement + restore so it is atomic with respect to the
-  /// swizzle + increment transaction in `intercept` / `interceptSingleArg`.
+  /// swizzle + increment transaction in `intercept` / `interceptWithArg`.
   static func decrementKVOCallbackCount(for originalClass: AnyClass, selector: Selector) {
     let key = methodKey(originalClass: originalClass, selector: selector)
 
