@@ -379,6 +379,7 @@ public extension CGAffineTransform {
   ///   - yAngle: The vertical shear angle, between -90 and 90 degrees, exclusive.
   ///             Positive values shear downwards, negative upwards.
   /// - Returns: The sheared transform.
+  @_disfavoredOverload // keeps `shear()` resolving to `shear(x:y:)`
   @inlinable
   @inline(__always)
   func shear(xAngle: Angle = .zero, yAngle: Angle = .zero) -> Self {

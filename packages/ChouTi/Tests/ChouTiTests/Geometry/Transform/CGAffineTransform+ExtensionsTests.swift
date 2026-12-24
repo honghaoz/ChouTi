@@ -190,6 +190,9 @@ class CGAffineTransform_Extensions: XCTestCase {
     expect(CGAffineTransform.translation(x: 5, y: 10).shear(x: 1, y: 0.5)) == CGAffineTransform(a: 1.0, b: 0.5, c: 1.0, d: 1.0, tx: 15.0, ty: 12.5)
     expect(CGAffineTransform.translation(5, 10).shear(1, 0.5)) == CGAffineTransform(a: 1.0, b: 0.5, c: 1.0, d: 1.0, tx: 15.0, ty: 12.5)
     expect(CGAffineTransform.scale(10, 10).shear(30, 40)) == CGAffineTransform(a: 10.0, b: 400.0, c: 300.0, d: 10.0, tx: 0.0, ty: 0.0)
+
+    // no arguments
+    expect(CGAffineTransform.translation(x: 5, y: 10).shear()) == CGAffineTransform.translation(x: 5, y: 10)
   }
 
   func test_shear_angle() {
