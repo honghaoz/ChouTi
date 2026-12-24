@@ -521,7 +521,7 @@ enum InstanceMethodInterceptor {
   /// 2. Swizzle the KVO dynamic subclass method as removing KVO observation will remove the subclass definition.
   ///
   /// Instead, we swizzle the original class method directly, the change will be shared by all instances (KVO or non-KVO).
-  /// We use reference counting to track how many instances are using each original class/selector pair.
+  /// We use reference counting to track how many instances are using each original method.
   /// When the reference count reaches zero, we restore the original method.
 
   /// A single lock guarding the entire KVO original-method swizzle transaction.
@@ -540,23 +540,23 @@ enum InstanceMethodInterceptor {
   static let kvoSwizzleLock = NSLock()
 
   /// Stores swizzled IMPs to keep them alive for KVO-class method replacement. Guarded by `kvoSwizzleLock`.
-  static var swizzledMethodIMPs: [String: IMP] = [:]
+  static var swizzledMethodIMPs: [Method?: IMP] = [:]
 
   /// Stores original IMPs for restoration. Guarded by `kvoSwizzleLock`.
-  static var swizzledMethodOriginalIMPs: [String: IMP] = [:]
+  static var swizzledMethodOriginalIMPs: [Method?: IMP] = [:]
 
-  /// Tracks which original class/selector pairs are currently swizzled. Guarded by `kvoSwizzleLock`.
-  static var swizzledMethods: Set<String> = []
+  /// Tracks which original methods are currently swizzled. Guarded by `kvoSwizzleLock`.
+  static var swizzledMethods: Set<Method?> = []
 
-  /// Tracks how many KVO instances are using each original class/selector pair. Guarded by `kvoSwizzleLock`.
-  static var kvoInstanceCallbackCounts: [String: Int] = [:]
+  /// Tracks how many KVO instances are using each original method. Guarded by `kvoSwizzleLock`.
+  static var kvoInstanceCallbackCounts: [Method?: Int] = [:]
 
-  /// Combines the method + selector into a stable dictionary key.
+  /// Returns the method that identifies a swizzle.
   ///
   /// Classes that inherit a method share it, so they must share its swizzle too. Otherwise, restoring the method for one
   /// class would remove the swizzle of another.
-  static func methodKey(originalClass: AnyClass, selector: Selector) -> String {
-    "\(String(describing: class_getInstanceMethod(originalClass, selector)))|\(NSStringFromSelector(selector))"
+  static func methodKey(originalClass: AnyClass, selector: Selector) -> Method? {
+    class_getInstanceMethod(originalClass, selector)
   }
 
   /// Swizzles the original class method when KVO has already swizzled the instance.
@@ -593,7 +593,7 @@ enum InstanceMethodInterceptor {
     swizzledMethods.insert(key)
   }
 
-  /// Increment KVO usage count for an original class/selector pair.
+  /// Increment KVO usage count for an original method.
   ///
   /// - Important: The caller must hold `kvoSwizzleLock`, this runs as part of the swizzle + increment transaction.
   static func incrementKVOCallbackCount(for originalClass: AnyClass, selector: Selector) {
