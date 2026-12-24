@@ -205,7 +205,25 @@ public extension CGAffineTransform {
     CGAffineTransform(a: 1, b: sy, c: sx, d: 1, tx: 0, ty: 0)
   }
 
-  // TODO: add shear by degree
+  /// Creates a shear/skew transform by angles.
+  ///
+  /// Example:
+  /// ```swift
+  /// CGAffineTransform.shear(xAngle: .degrees(15), yAngle: .zero)
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - xAngle: The horizontal shear angle, between -90 and 90 degrees, exclusive.
+  ///             Positive values shear to the right, negative to the left.
+  ///   - yAngle: The vertical shear angle, between -90 and 90 degrees, exclusive.
+  ///             Positive values shear downwards, negative upwards.
+  /// - Returns: The shear transform.
+  @inlinable
+  @inline(__always)
+  static func shear(xAngle: Angle, yAngle: Angle) -> CGAffineTransform {
+    ChouTi.assert(abs(xAngle.degrees) < 90 && abs(yAngle.degrees) < 90, "shear angles must be between -90 and 90 degrees")
+    return shear(x: tan(xAngle.radians), y: tan(yAngle.radians))
+  }
 
   // MARK: - Initializer
 
@@ -336,7 +354,7 @@ public extension CGAffineTransform {
   /// transform.shear(0.5, 0.5)
   /// ```
   ///
-  /// - Parameters:0.5
+  /// - Parameters:
   ///   - sx: The horizontal shear factor. Positive values shear to the right, negative to the left.
   ///        A value of 1 means 45 degrees of shear.
   ///   - sy: The vertical shear factor. Positive values shear downwards, negative upwards.
@@ -346,6 +364,26 @@ public extension CGAffineTransform {
   @inline(__always)
   func shear(_ sx: CGFloat, _ sy: CGFloat) -> Self {
     concat(.shear(sx, sy))
+  }
+
+  /// Shears the transform by angles.
+  ///
+  /// Example:
+  /// ```swift
+  /// transform.shear(xAngle: .degrees(15))
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - xAngle: The horizontal shear angle, between -90 and 90 degrees, exclusive.
+  ///             Positive values shear to the right, negative to the left.
+  ///   - yAngle: The vertical shear angle, between -90 and 90 degrees, exclusive.
+  ///             Positive values shear downwards, negative upwards.
+  /// - Returns: The sheared transform.
+  @_disfavoredOverload // keeps `shear()` resolving to `shear(x:y:)`
+  @inlinable
+  @inline(__always)
+  func shear(xAngle: Angle = .zero, yAngle: Angle = .zero) -> Self {
+    concat(.shear(xAngle: xAngle, yAngle: yAngle))
   }
 
   /// Concatenates two transforms.

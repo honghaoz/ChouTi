@@ -97,6 +97,57 @@ class CGAffineTransform_Extensions: XCTestCase {
     expect(CGAffineTransform.shear(10, 20)) == CGAffineTransform(a: 1, b: 20, c: 10, d: 1, tx: 0, ty: 0)
   }
 
+  func test_factory_shear_angle() {
+    let tolerance = 1e-12
+
+    // 45 degrees is a shear factor of 1, on its own axis only
+    expect(CGAffineTransform.shear(xAngle: .degrees(45), yAngle: .zero).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: 0, c: 1, d: 1, tx: 0, ty: 0), absoluteTolerance: tolerance)) == true
+    expect(CGAffineTransform.shear(xAngle: .zero, yAngle: .degrees(45)).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: 1, c: 0, d: 1, tx: 0, ty: 0), absoluteTolerance: tolerance)) == true
+
+    // negative angle
+    expect(CGAffineTransform.shear(xAngle: .degrees(-45), yAngle: .zero).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: 0, c: -1, d: 1, tx: 0, ty: 0), absoluteTolerance: tolerance)) == true
+    expect(CGAffineTransform.shear(xAngle: .zero, yAngle: .degrees(-45)).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: -1, c: 0, d: 1, tx: 0, ty: 0), absoluteTolerance: tolerance)) == true
+
+    // different angles
+    let expected = CGAffineTransform(a: 1, b: 1.7320508075688772, c: 0.5773502691896257, d: 1, tx: 0, ty: 0)
+    expect(CGAffineTransform.shear(xAngle: .degrees(30), yAngle: .degrees(60)).isApproximatelyEqual(to: expected, absoluteTolerance: tolerance)) == true
+
+    // radians
+    expect(CGAffineTransform.shear(xAngle: .radians(Double.pi / 6), yAngle: .radians(Double.pi / 3)).isApproximatelyEqual(to: expected, absoluteTolerance: tolerance)) == true
+
+    // number literals are degrees
+    expect(CGAffineTransform.shear(xAngle: 30, yAngle: 60.0).isApproximatelyEqual(to: expected, absoluteTolerance: tolerance)) == true
+
+    // zero
+    expect(CGAffineTransform.shear(xAngle: .zero, yAngle: .zero)) == CGAffineTransform.identity
+  }
+
+  func test_factory_shear_angle_outOfRange() {
+    var assertionCount = 0
+    Assert.setTestAssertionFailureHandler { message, metadata, file, line, column in
+      expect(message) == "shear angles must be between -90 and 90 degrees"
+      assertionCount += 1
+    }
+    defer {
+      Assert.resetTestAssertionFailureHandler()
+    }
+
+    // in range
+    _ = CGAffineTransform.shear(xAngle: .degrees(89), yAngle: .degrees(89))
+    _ = CGAffineTransform.shear(xAngle: .degrees(-89), yAngle: .degrees(-89))
+    expect(assertionCount) == 0
+
+    // out of range
+    _ = CGAffineTransform.shear(xAngle: .degrees(90), yAngle: .zero)
+    expect(assertionCount) == 1
+    _ = CGAffineTransform.shear(xAngle: .degrees(-90), yAngle: .zero)
+    expect(assertionCount) == 2
+    _ = CGAffineTransform.shear(xAngle: .zero, yAngle: .degrees(90))
+    expect(assertionCount) == 3
+    _ = CGAffineTransform.shear(xAngle: .zero, yAngle: .degrees(-90))
+    expect(assertionCount) == 4
+  }
+
   // MARK: - Initializer
 
   func test_init_rotationAngle() {
@@ -139,6 +190,22 @@ class CGAffineTransform_Extensions: XCTestCase {
     expect(CGAffineTransform.translation(x: 5, y: 10).shear(x: 1, y: 0.5)) == CGAffineTransform(a: 1.0, b: 0.5, c: 1.0, d: 1.0, tx: 15.0, ty: 12.5)
     expect(CGAffineTransform.translation(5, 10).shear(1, 0.5)) == CGAffineTransform(a: 1.0, b: 0.5, c: 1.0, d: 1.0, tx: 15.0, ty: 12.5)
     expect(CGAffineTransform.scale(10, 10).shear(30, 40)) == CGAffineTransform(a: 10.0, b: 400.0, c: 300.0, d: 10.0, tx: 0.0, ty: 0.0)
+
+    // no arguments
+    expect(CGAffineTransform.translation(x: 5, y: 10).shear()) == CGAffineTransform.translation(x: 5, y: 10)
+  }
+
+  func test_shear_angle() {
+    let transform = CGAffineTransform.translation(x: 5, y: 10)
+
+    // both axes
+    expect(transform.shear(xAngle: .degrees(30), yAngle: .degrees(60))) == transform.concat(.shear(xAngle: .degrees(30), yAngle: .degrees(60)))
+
+    // x only
+    expect(transform.shear(xAngle: .degrees(45)).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: 0, c: 1, d: 1, tx: 15, ty: 10), absoluteTolerance: 1e-12)) == true
+
+    // y only
+    expect(transform.shear(yAngle: .degrees(45)).isApproximatelyEqual(to: CGAffineTransform(a: 1, b: 1, c: 0, d: 1, tx: 5, ty: 15), absoluteTolerance: 1e-12)) == true
   }
 
   // MARK: - Hashable
