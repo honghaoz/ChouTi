@@ -4,6 +4,7 @@
 
 - Framework `ChouTi`:
   - Added support for void methods with two object arguments to `NSObject.intercept(selector:block:)`.
+  - Fixed an issue that cancelling an interception on a KVO-observed object could stop the interceptions on other objects.
 
 ## [0.0.11](https://github.com/honghaoz/ChouTi/releases/tag/0.0.11) (2026-08-09)
 

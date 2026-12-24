@@ -233,7 +233,7 @@ class InstanceMethodInterceptor_TwoObjectsVoidTests: XCTestCase {
     object.run("key", completion: {})
 
     // then: it asserts, and the original method still runs
-    expect(assertionMessage) == "intercept can't pass a block argument as a function type, use AnyObject? instead"
+    expect(assertionMessage) == "intercept can't cast a block argument to the expected type, use AnyObject? instead"
     expect(object.runCallCount) == 1
   }
 
@@ -245,16 +245,19 @@ class InstanceMethodInterceptor_TwoObjectsVoidTests: XCTestCase {
       hookCallCount += 1
     }
     var assertionMessage: String?
-    Assert.setTestAssertionFailureHandler { message, _, _, _, _ in
+    var actualTypes: String?
+    Assert.setTestAssertionFailureHandler { message, metadata, _, _, _ in
       assertionMessage = message
+      actualTypes = metadata["actual"]
     }
     defer { Assert.resetTestAssertionFailureHandler() }
 
     // when: the method is called
-    object.add(NSObject(), forKey: "key")
+    object.add(NSObject(), forKey: nil)
 
-    // then: it asserts without running the block
+    // then: it asserts with the types, without running the block
     expect(assertionMessage) == "intercept arg type mismatch"
+    expect(actualTypes) == "NSObject, nil"
     expect(hookCallCount) == 0
   }
 }

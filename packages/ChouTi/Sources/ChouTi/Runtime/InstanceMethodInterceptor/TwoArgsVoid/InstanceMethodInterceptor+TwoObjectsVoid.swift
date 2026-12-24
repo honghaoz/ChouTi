@@ -62,14 +62,17 @@ extension InstanceMethodInterceptor {
       selector: selector,
       argumentCount: 2,
       block: { object, selector, arguments, callOriginal in
-        guard let arguments = arguments as? Arguments,
-              let arg1 = cast(arguments.first, to: Arg1.self),
+        guard let arguments = arguments as? Arguments else {
+          ChouTi.assertFailure("unexpected arguments") // impossible, all callers pass `Arguments`
+          return
+        }
+        guard let arg1 = cast(arguments.first, to: Arg1.self),
               let arg2 = cast(arguments.second, to: Arg2.self)
         else {
           ChouTi.assertFailure("intercept arg type mismatch", metadata: [
             "selector": NSStringFromSelector(selector),
             "expected": "\(Arg1.self), \(Arg2.self)",
-            "actual": String(describing: arguments),
+            "actual": "\(typeDescription(of: arguments.first)), \(typeDescription(of: arguments.second))",
           ])
           return
         }
@@ -103,6 +106,11 @@ extension InstanceMethodInterceptor {
       return nil
     }
     return object as Any? as? Arg
+  }
+
+  /// Returns the type name of an argument, or "nil".
+  private static func typeDescription(of object: AnyObject?) -> String {
+    object.map { String(describing: type(of: $0)) } ?? "nil"
   }
 
   /// Bridges an argument, optional or not, to an object.

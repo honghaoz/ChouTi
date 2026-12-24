@@ -281,7 +281,7 @@ class InstanceMethodInterceptor_SingleArgVoidTests: XCTestCase {
     object.withBlock {}
 
     // then: it asserts, and the original method still runs
-    expect(assertionMessage) == "intercept can't pass a block argument as a function type, use AnyObject? instead"
+    expect(assertionMessage) == "intercept can't cast a block argument to the expected type, use AnyObject? instead"
     expect(object.blockCallCount) == 1
   }
 

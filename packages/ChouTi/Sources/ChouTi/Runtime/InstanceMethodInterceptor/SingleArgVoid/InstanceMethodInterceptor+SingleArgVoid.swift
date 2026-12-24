@@ -225,7 +225,7 @@ extension InstanceMethodInterceptor {
     guard String(cString: encoding).hasPrefix("@?"), !(unsafeBitCast(block, to: AnyObject.self) is Arg) else {
       return true
     }
-    ChouTi.assertFailure("intercept can't pass a block argument as a function type, use AnyObject? instead", metadata: [
+    ChouTi.assertFailure("intercept can't cast a block argument to the expected type, use AnyObject? instead", metadata: [
       "selector": NSStringFromSelector(selector),
       "argType": String(describing: type),
     ])
