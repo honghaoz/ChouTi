@@ -298,18 +298,7 @@ extension InstanceMethodInterceptor {
       return SimpleCancellableToken(cancel: { _ in })
     }
 
-    let token = ValueCancellableToken(value: block) { [weak object] token in
-      guard let object else {
-        return
-      }
-      removeHookWithArg(from: object, selector: selector, token: token)
-    }
-
-    var hooks = state.hookBlocksBySelectorWithArg[selector] ?? HookBlocksWithArg()
-    let needsSwizzle = hooks.isEmpty
-    token.store(in: &hooks)
-    state.hookBlocksBySelectorWithArg[selector] = hooks
-
+    let (token, needsSwizzle) = addHook(block, to: \.hookBlocksBySelectorWithArg, of: object, selector: selector)
     guard needsSwizzle else {
       return token
     }
@@ -341,39 +330,6 @@ extension InstanceMethodInterceptor {
     }
 
     return token
-  }
-
-  /// Removes a previously registered hook with arguments and cleans up swizzling if it's the last hook.
-  private static func removeHookWithArg(from object: AnyObject, selector: Selector, token: ValueCancellableToken<InstanceMethodInvokeBlockWithArgAny>) {
-    let state = state(for: object)
-    guard var hooks = state.hookBlocksBySelectorWithArg[selector] else {
-      return
-    }
-
-    token.remove(from: &hooks)
-
-    if hooks.isEmpty {
-      state.hookBlocksBySelectorWithArg.removeValue(forKey: selector)
-
-      if let originalClass = state.originalClass, state.kvoSwizzledSelectors.contains(selector) {
-        decrementKVOCallbackCount(for: originalClass, selector: selector)
-        state.kvoSwizzledSelectors.remove(selector)
-      }
-
-      if let deallocToken = state.kvoDeallocationTokens[selector] {
-        deallocToken.cancel()
-        state.kvoDeallocationTokens.removeValue(forKey: selector)
-      }
-    } else {
-      state.hookBlocksBySelectorWithArg[selector] = hooks
-    }
-
-    guard state.hookBlocksBySelector.isEmpty, state.hookBlocksBySelectorWithArg.isEmpty else {
-      return
-    }
-
-    revertToOriginalClassIfNeeded(object: object, originalClass: state.originalClass)
-    state.originalClass = nil
   }
 
   /// Invokes all hooks for a selector with arguments in registration order and ensures the original is called at most once.
@@ -412,8 +368,8 @@ extension InstanceMethodInterceptor {
       return
     }
 
-    for token in hooks.values {
-      token.value(object, selector, arg, callOriginalOnce)
+    for block in hooks.blocks {
+      block(object, selector, arg, callOriginalOnce)
     }
   }
 

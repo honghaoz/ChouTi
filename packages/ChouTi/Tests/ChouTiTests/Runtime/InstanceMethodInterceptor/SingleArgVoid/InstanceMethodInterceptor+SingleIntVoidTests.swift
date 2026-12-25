@@ -92,15 +92,9 @@ class InstanceMethodInterceptor_SingleIntVoidTests: XCTestCase {
   }
 
   private func installMismatchedHook(on object: TestObject, selector: Selector, wrongValue: Any) {
-    let state = InstanceMethodInterceptor.state(for: object)
-    var hooks = InstanceMethodInterceptor.HookBlocksWithArg()
-    let token = ValueCancellableToken(
-      value: { _, _, _, callOriginal in
-        callOriginal(wrongValue)
-      } as InstanceMethodInterceptor.InstanceMethodInvokeBlockWithArgAny
-    ) { _ in }
-    token.store(in: &hooks)
-    state.hookBlocksBySelectorWithArg[selector] = hooks
+    var hooks = InstanceMethodInterceptor.HookBlocks<InstanceMethodInterceptor.InstanceMethodInvokeBlockWithArgAny>()
+    _ = hooks.add { _, _, _, callOriginal in callOriginal(wrongValue) }
+    InstanceMethodInterceptor.state(for: object).hookBlocksBySelectorWithArg[selector] = hooks
   }
 
   final class TestObjectSubclass: TestObject {
@@ -380,11 +374,7 @@ class InstanceMethodInterceptor_SingleIntVoidTests: XCTestCase {
     let originalClassName = getClassName(object)
 
     // seed a no-arg hook for the same selector
-    let state = InstanceMethodInterceptor.state(for: object)
-    var hooks = InstanceMethodInterceptor.HookBlocks()
-    let token = ValueCancellableToken(value: { _, _, _ in } as InstanceMethodInvokeBlock) { _ in }
-    token.store(in: &hooks)
-    state.hookBlocksBySelector[#selector(TestObject.withArg(_:))] = hooks
+    _ = InstanceMethodInterceptor.addHook({ _, _, _ in }, to: \.hookBlocksBySelector, of: object, selector: #selector(TestObject.withArg(_:)))
 
     var hookCount = 0
     var assertionMessage: String?

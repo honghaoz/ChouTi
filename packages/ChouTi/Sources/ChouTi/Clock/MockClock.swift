@@ -52,7 +52,7 @@ import Foundation
 public class MockClock: Clock {
 
   private var currentTime: TimeInterval = 0
-  private var scheduledTasks: [(TimeInterval, ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>)] = []
+  private var scheduledTasks: [(TimeInterval, DispatchWorkItem, DispatchQueue)] = []
 
   public init(currentTime: TimeInterval = 0) {
     ChouTi.assert(currentTime >= 0, "currentTime must be greater than or equal to 0")
@@ -86,37 +86,36 @@ public class MockClock: Clock {
   public func delay(_ delay: TimeInterval, queue: DispatchQueue, block: @escaping () -> Void) -> CancellableToken {
     let fireTime = currentTime + delay
     let task = DispatchWorkItem(block: block)
-    let token = ValueCancellableToken(value: (task, queue)) { [weak self] token in
-      token.value.0.cancel()
-      self?.scheduledTasks.removeAll { $0.1 === token }
-    }
-
     let insertionIndex = scheduledTasks.firstIndex(where: { $0.0 > fireTime }) ?? scheduledTasks.endIndex
-    scheduledTasks.insert((fireTime, token), at: insertionIndex)
+    scheduledTasks.insert((fireTime, task, queue), at: insertionIndex)
 
-    return token
+    // the clock holds the task, so the task's block can capture the token without leaking
+    return SimpleCancellableToken(cancelOnDeallocate: false) { [weak self, weak task] _ in
+      // releasing the task can schedule another one, so release it after it's removed
+      guard let task else {
+        return
+      }
+      task.cancel()
+      self?.scheduledTasks.removeAll { $0.1 === task }
+    }
   }
 
   /// Moves the time to each due task's time to run it, then to the end time.
   ///
   /// A task that a running task schedules runs too when it's due by the end time.
   private func executeScheduledTasks(until endTime: TimeInterval) {
-    while let (fireTime, token) = scheduledTasks.first, fireTime <= endTime {
+    while let (fireTime, task, queue) = scheduledTasks.first, fireTime <= endTime {
       scheduledTasks.removeFirst()
       currentTime = max(currentTime, fireTime) // a task with a negative delay is due in the past
 
-      // the token cancels its task when it deallocates, so keep it until the task ends
-      withExtendedLifetime(token) {
-        let (task, queue) = token.value
-        if DispatchQueue.isOnQueue(queue) {
-          task.perform()
-        } else {
-          // wait for the task, so that only one queue uses the clock at a time. `queue.sync` would run the task on this
-          // thread, such as the main thread for a background queue, and the thread sanitizer doesn't see `task.wait()`.
-          let group = DispatchGroup()
-          queue.async(group: group, execute: task)
-          group.wait()
-        }
+      if DispatchQueue.isOnQueue(queue) {
+        task.perform()
+      } else {
+        // wait for the task, so that only one queue uses the clock at a time. `queue.sync` would run the task on this
+        // thread, such as the main thread for a background queue, and the thread sanitizer doesn't see `task.wait()`.
+        let group = DispatchGroup()
+        queue.async(group: group, execute: task)
+        group.wait()
       }
     }
 
@@ -138,7 +137,7 @@ public class MockClock: Clock {
       self.host = host
     }
 
-    var scheduledTasks: [(TimeInterval, ValueCancellableToken<(DispatchWorkItem, DispatchQueue)>)] {
+    var scheduledTasks: [(TimeInterval, DispatchWorkItem, DispatchQueue)] {
       host.scheduledTasks
     }
   }

@@ -126,6 +126,99 @@ class MockClockTests: XCTestCase {
     wait(for: [expectation], timeout: 0.1)
   }
 
+  func test_delay_taskCancelsItself_isFreed() {
+    for queue in [DispatchQueue.main, DispatchQueue.make(label: "test")] {
+      // given: a task that captures its own token
+      let clock = MockClock()
+      weak var weakToken: CancellableToken?
+      weak var weakCaptured: NSObject?
+      var runCount = 0
+      autoreleasepool {
+        let captured = NSObject()
+        weakCaptured = captured
+        var token: CancellableToken?
+        token = clock.delay(1, queue: queue) {
+          runCount += 1
+          token?.cancel()
+          _ = captured
+        }
+        weakToken = token
+
+        // when: it runs and cancels itself
+        clock.advance(by: 1)
+      }
+
+      // then: it ran once, and everything is deallocated
+      expect(runCount) == 1
+      expect(weakToken).toEventually(beNil()) // another queue can release the task a bit later
+      expect(weakCaptured).toEventually(beNil())
+    }
+  }
+
+  func test_delay_taskCapturesItsToken_isFreed() {
+    for isCancelled in [true, false] {
+      // given: a task that captures its own token
+      weak var weakToken: CancellableToken?
+      weak var weakCaptured: NSObject?
+      autoreleasepool {
+        let clock = MockClock()
+        let captured = NSObject()
+        weakCaptured = captured
+        var token: CancellableToken?
+        token = clock.delay(1, queue: .main) {
+          token?.cancel()
+          _ = captured
+        }
+        weakToken = token
+
+        // when: it's cancelled, or the clock is released first
+        if isCancelled {
+          token?.cancel()
+        }
+      }
+
+      // then: everything is deallocated
+      expect(weakToken == nil, "cancelled: \(isCancelled)") == true
+      expect(weakCaptured == nil, "cancelled: \(isCancelled)") == true
+    }
+  }
+
+  func test_delay_taskReleased_schedulesAnotherTask() {
+    // given: a task that keeps an object that schedules another task when it's deallocated
+    let clock = MockClock()
+    var runCount = 0
+    let token = autoreleasepool {
+      let captured = NSObject()
+      captured.onDeallocate {
+        clock.delay(1, queue: .main) { runCount += 1 }
+      }
+      return clock.delay(1, queue: .main) { _ = captured }
+    }
+
+    // when: the task is cancelled, and the time passes
+    token.cancel()
+    clock.advance(by: 1)
+
+    // then: the new task ran
+    expect(runCount) == 1
+    expect(clock.test.scheduledTasks.count) == 0
+  }
+
+  func test_delay_tokenNotKept() {
+    // given: a task whose token isn't kept
+    let clock = MockClock()
+    var runCount = 0
+    autoreleasepool {
+      _ = clock.delay(1, queue: .main) { runCount += 1 }
+    }
+
+    // when: the time passes
+    clock.advance(by: 1)
+
+    // then: the task ran
+    expect(runCount) == 1
+  }
+
   func test_delay_duplicated_time() {
     let clock = MockClock(currentTime: 0)
     let expectation = XCTestExpectation(description: "delay executed")

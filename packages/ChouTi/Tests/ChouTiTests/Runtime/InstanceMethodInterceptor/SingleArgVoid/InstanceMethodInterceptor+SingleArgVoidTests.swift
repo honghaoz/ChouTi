@@ -94,15 +94,9 @@ class InstanceMethodInterceptor_SingleArgVoidTests: XCTestCase {
   }
 
   private func installMismatchedHook(on object: TypeTestObject, selector: Selector, wrongValue: Any) {
-    let state = InstanceMethodInterceptor.state(for: object)
-    var hooks = InstanceMethodInterceptor.HookBlocksWithArg()
-    let token = ValueCancellableToken(
-      value: { _, _, _, callOriginal in
-        callOriginal(wrongValue)
-      } as InstanceMethodInterceptor.InstanceMethodInvokeBlockWithArgAny
-    ) { _ in }
-    token.store(in: &hooks)
-    state.hookBlocksBySelectorWithArg[selector] = hooks
+    var hooks = InstanceMethodInterceptor.HookBlocks<InstanceMethodInterceptor.InstanceMethodInvokeBlockWithArgAny>()
+    _ = hooks.add { _, _, _, callOriginal in callOriginal(wrongValue) }
+    InstanceMethodInterceptor.state(for: object).hookBlocksBySelectorWithArg[selector] = hooks
   }
 
   // MARK: - Non-KVO
