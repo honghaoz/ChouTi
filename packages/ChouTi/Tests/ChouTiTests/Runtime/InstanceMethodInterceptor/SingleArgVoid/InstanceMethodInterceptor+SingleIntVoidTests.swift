@@ -92,9 +92,9 @@ class InstanceMethodInterceptor_SingleIntVoidTests: XCTestCase {
   }
 
   private func installMismatchedHook(on object: TestObject, selector: Selector, wrongValue: Any) {
-    var hooks = InstanceMethodInterceptor.HookBlocks<InstanceMethodInterceptor.InstanceMethodInvokeBlockWithArgAny>()
-    _ = hooks.add { _, _, _, callOriginal in callOriginal(wrongValue) }
-    InstanceMethodInterceptor.state(for: object).hookBlocksBySelectorWithArg[selector] = hooks
+    InstanceMethodInterceptor.state(for: object).hookBlocksBySelectorWithArg[selector] = [
+      InstanceMethodInterceptor.Hook { _, _, _, callOriginal in callOriginal(wrongValue) },
+    ]
   }
 
   final class TestObjectSubclass: TestObject {

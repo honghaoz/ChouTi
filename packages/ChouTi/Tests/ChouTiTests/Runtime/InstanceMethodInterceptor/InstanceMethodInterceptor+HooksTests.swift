@@ -1,5 +1,5 @@
 //
-//  InstanceMethodInterceptor+HookBlocksTests.swift
+//  InstanceMethodInterceptor+HooksTests.swift
 //  ChouTi
 //
 //  Created by Honghao Zhang on 12/25/26.
@@ -34,7 +34,7 @@ import ChouTiTest
 
 @testable import ChouTi
 
-class InstanceMethodInterceptor_HookBlocksTests: XCTestCase {
+class InstanceMethodInterceptor_HooksTests: XCTestCase {
 
   private final class TestObject: NSObject {
 
@@ -114,38 +114,6 @@ class InstanceMethodInterceptor_HookBlocksTests: XCTestCase {
       ),
     ]
   }
-
-  func test_addAndRemove() {
-    // given: three blocks
-    var hooks = InstanceMethodInterceptor.HookBlocks<() -> Int>()
-    expect(hooks.isEmpty) == true
-    let id1 = hooks.add { 1 }
-    let id2 = hooks.add { 2 }
-    let id3 = hooks.add { 3 }
-
-    // then: they're in order
-    expect(hooks.blocks.map { $0() }) == [1, 2, 3]
-
-    // when: one is removed, and another one is added
-    expect(hooks.remove(id2)?()) == 2
-    _ = hooks.add { 4 }
-
-    // then: the others keep their order, and a removed id isn't used again
-    expect(hooks.blocks.map { $0() }) == [1, 3, 4]
-    expect(hooks.remove(id2) == nil) == true
-    expect(hooks.blocks.count) == 3
-
-    // when: the rest is removed
-    _ = hooks.remove(id1)
-    _ = hooks.remove(id3)
-    expect(hooks.isEmpty) == false
-    _ = hooks.remove(id3 + 1)
-
-    // then: it's empty
-    expect(hooks.isEmpty) == true
-  }
-
-  // MARK: - Ownership
 
   func test_blockCancelsItself() {
     for interception in interceptions {
@@ -258,6 +226,25 @@ class InstanceMethodInterceptor_HookBlocksTests: XCTestCase {
 
       // then: the block is still called
       expect(blockCallCount, interception.name) == 1
+    }
+  }
+
+  func test_cancel_afterStateIsRemoved() {
+    for interception in interceptions {
+      // given: an object that loses its hooks, then gets a new one
+      let object = interception.makeObject()
+      let oldToken = interception.add(object) {}
+      objc_removeAssociatedObjects(object)
+      var blockCallCount = 0
+      _ = interception.add(object) { blockCallCount += 1 }
+
+      // when: the old hook is cancelled
+      oldToken.cancel()
+      interception.call(object)
+
+      // then: the new one stays
+      expect(blockCallCount, interception.name) == 1
+      expect(object.callCount, interception.name) == 1
     }
   }
 

@@ -241,7 +241,7 @@ extension InstanceMethodInterceptor {
   ///   - block: The block to call when the method is invoked.
   ///   - addSubclassOverride: Overrides the method in the dynamic subclass, for an object that KVO doesn't observe.
   ///   - swizzleOriginalMethod: Swizzles the method of the original class, for an object that KVO observes.
-  /// - Returns: A cancellable token that can be used to cancel the interception.
+  /// - Returns: A cancellable token that can be used to cancel the interception. The interception stays if the token isn't kept.
   static func interceptWithArg(
     _ object: AnyObject,
     selector: Selector,
@@ -368,8 +368,8 @@ extension InstanceMethodInterceptor {
       return
     }
 
-    for block in hooks.blocks {
-      block(object, selector, arg, callOriginalOnce)
+    for hook in hooks {
+      hook.block(object, selector, arg, callOriginalOnce)
     }
   }
 
