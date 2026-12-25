@@ -51,7 +51,7 @@ public extension NSObject {
   /// - Parameters:
   ///   - selector: The selector to intercept. The selector must be a void method with no arguments.
   ///   - block: The block to call when the method is invoked. The block will be called with the object, the selector, and a callback to call the original method.
-  /// - Returns: A cancellable token that can be used to cancel the interception.
+  /// - Returns: A cancellable token that can be used to cancel the interception. The interception stays if the token isn't kept.
   @discardableResult
   func intercept(selector: Selector, block: @escaping InstanceMethodInvokeBlock) -> CancellableToken {
     InstanceMethodInterceptor.intercept(self, selector: selector, block: block)
@@ -68,7 +68,7 @@ public extension NSObject {
   /// - Parameters:
   ///   - selector: The selector to intercept. The selector must be a void method with a single argument.
   ///   - block: The block to call when the method is invoked. The block will be called with the object, the selector, the argument, and a callback to call the original method.
-  /// - Returns: A cancellable token that can be used to cancel the interception.
+  /// - Returns: A cancellable token that can be used to cancel the interception. The interception stays if the token isn't kept.
   @discardableResult
   func intercept<Arg>(selector: Selector, block: @escaping InstanceMethodInvokeBlockWithArg<Arg>) -> CancellableToken { // swiftformat:disable:this opaqueGenericParameters
     InstanceMethodInterceptor.intercept(self, selector: selector, block: block)
@@ -94,7 +94,7 @@ public extension NSObject {
   /// - Parameters:
   ///   - selector: The selector to intercept. The selector must be a void method with two object arguments.
   ///   - block: The block to call when the method is invoked. The block will be called with the object, the selector, the arguments, and a callback to call the original method.
-  /// - Returns: A cancellable token that can be used to cancel the interception.
+  /// - Returns: A cancellable token that can be used to cancel the interception. The interception stays if the token isn't kept.
   @discardableResult
   func intercept<Arg1, Arg2>(selector: Selector, block: @escaping InstanceMethodInvokeBlockWithTwoArgs<Arg1, Arg2>) -> CancellableToken { // swiftformat:disable:this opaqueGenericParameters
     InstanceMethodInterceptor.intercept(self, selector: selector, block: block)
@@ -135,8 +135,17 @@ enum InstanceMethodInterceptor {
 
   typealias InstanceMethodInvokeBlockWithArgAny = (_ object: AnyObject, _ selector: Selector, _ arg: Any?, _ callOriginal: @escaping (Any?) -> Void) -> Void
 
-  typealias HookBlocks = OrderedDictionary<ObjectIdentifier, ValueCancellableToken<InstanceMethodInvokeBlock>>
-  typealias HookBlocksWithArg = OrderedDictionary<ObjectIdentifier, ValueCancellableToken<InstanceMethodInvokeBlockWithArgAny>>
+  /// An intercepted method's block.
+  ///
+  /// The object's state holds the hook, and the hook's token doesn't, so a block can capture its own token without leaking.
+  final class Hook<Block> {
+
+    let block: Block
+
+    init(_ block: Block) {
+      self.block = block
+    }
+  }
 
   private typealias VoidMethodIMP = @convention(c) (AnyObject, Selector) -> Void
 
@@ -144,9 +153,9 @@ enum InstanceMethodInterceptor {
     /// The "true" original class for this instance (before any isa-swizzle).
     var originalClass: AnyClass?
     /// Hooks registered for each selector on this instance.
-    var hookBlocksBySelector: [Selector: HookBlocks] = [:]
+    var hookBlocksBySelector: [Selector: [Hook<InstanceMethodInvokeBlock>]] = [:]
     /// Hooks registered for each selector with arguments on this instance. Two arguments are passed as one value.
-    var hookBlocksBySelectorWithArg: [Selector: HookBlocksWithArg] = [:]
+    var hookBlocksBySelectorWithArg: [Selector: [Hook<InstanceMethodInvokeBlockWithArgAny>]] = [:]
     /// Track selectors swizzled via KVO path for cleanup.
     var kvoSwizzledSelectors: Set<Selector> = []
     /// Track deallocation tokens for KVO swizzling cleanup.
@@ -224,18 +233,7 @@ enum InstanceMethodInterceptor {
       return SimpleCancellableToken(cancel: { _ in })
     }
 
-    let token = ValueCancellableToken(value: block) { [weak object] token in
-      guard let object else {
-        return
-      }
-      removeHook(from: object, selector: selector, token: token)
-    }
-
-    var hooks = state.hookBlocksBySelector[selector] ?? HookBlocks()
-    let needsSwizzle = hooks.isEmpty
-    token.store(in: &hooks)
-    state.hookBlocksBySelector[selector] = hooks
-
+    let (token, needsSwizzle) = addHook(block, to: \.hookBlocksBySelector, of: object, selector: selector)
     guard needsSwizzle else {
       return token
     }
@@ -247,10 +245,8 @@ enum InstanceMethodInterceptor {
       if state.kvoDeallocationTokens[selector] == nil {
         // observe deallocation to handle deallocation before token cancellation
         //
-        // it's possible that the instance may deallocate directly without cancelling the cancellable token explicitly,
-        // in this case, even though the cancellable token callback is still triggered, but the self is nil, hence the
-        // decrement logic will not be executed.
-        // to avoid this, we observe deallocation and decrement the callback count.
+        // the instance can deallocate without its tokens being cancelled, and then `removeHook` doesn't decrement the
+        // callback count.
         let token = (object as? NSObject)?.onDeallocate {
           decrementKVOCallbackCount(for: originalClass, selector: selector)
         }
@@ -275,17 +271,51 @@ enum InstanceMethodInterceptor {
     return token
   }
 
-  /// Removes a previously registered hook and cleans up swizzling if it's the last hook.
-  private static func removeHook(from object: AnyObject, selector: Selector, token: ValueCancellableToken<InstanceMethodInvokeBlock>) {
+  /// Adds a hook to a table of hooks.
+  ///
+  /// - Parameters:
+  ///   - block: The block of the hook.
+  ///   - table: The table of the object's state to add the hook to.
+  ///   - object: The object that the hook is for.
+  ///   - selector: The selector of the method.
+  /// - Returns: A token to remove the hook, and whether it's the selector's first hook in the table.
+  static func addHook<Block>(_ block: Block,
+                             to table: ReferenceWritableKeyPath<State, [Selector: [Hook<Block>]]>,
+                             of object: AnyObject,
+                             selector: Selector) -> (token: CancellableToken, isFirst: Bool)
+  {
     let state = state(for: object)
-    guard var hooks = state.hookBlocksBySelector[selector] else {
+    let isFirst = state[keyPath: table][selector] == nil
+    let hook = Hook(block)
+    state[keyPath: table][selector, default: []].append(hook)
+
+    let token = SimpleCancellableToken(cancelOnDeallocate: false) { [weak object, weak hook] _ in
+      guard let object, let hook else {
+        return
+      }
+      // releasing the block can add another hook, so release it after the cleanup
+      withExtendedLifetime(hook) {
+        removeHook(hook, from: table, of: object, selector: selector)
+      }
+    }
+    return (token, isFirst)
+  }
+
+  /// Removes a hook from a table of hooks, and cleans up swizzling if it's the last hook.
+  private static func removeHook<Block>(_ hook: Hook<Block>,
+                                        from table: ReferenceWritableKeyPath<State, [Selector: [Hook<Block>]]>,
+                                        of object: AnyObject,
+                                        selector: Selector)
+  {
+    let state = state(for: object)
+    guard var hooks = state[keyPath: table][selector] else {
       return
     }
 
-    token.remove(from: &hooks)
+    hooks.removeAll { $0 === hook }
 
     if hooks.isEmpty {
-      state.hookBlocksBySelector.removeValue(forKey: selector)
+      state[keyPath: table].removeValue(forKey: selector)
 
       if let originalClass = state.originalClass, state.kvoSwizzledSelectors.contains(selector) {
         decrementKVOCallbackCount(for: originalClass, selector: selector)
@@ -297,7 +327,7 @@ enum InstanceMethodInterceptor {
         state.kvoDeallocationTokens.removeValue(forKey: selector)
       }
     } else {
-      state.hookBlocksBySelector[selector] = hooks
+      state[keyPath: table][selector] = hooks
     }
 
     guard state.hookBlocksBySelector.isEmpty, state.hookBlocksBySelectorWithArg.isEmpty else {
@@ -341,8 +371,8 @@ enum InstanceMethodInterceptor {
       return
     }
 
-    for token in hooks.values {
-      token.value(object, selector, callOriginalOnce)
+    for hook in hooks {
+      hook.block(object, selector, callOriginalOnce)
     }
   }
 
