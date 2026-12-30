@@ -369,9 +369,15 @@ enum InstanceMethodInterceptor {
       kvoSwizzleLock.unlock()
     } else {
       // Non-KVO class, isa-swizzle to a dynamic subclass.
+      //
+      // atomic transaction: create the subclass and override the method together, so a concurrent intercept on another
+      // object of the class can't create the subclass again, or use it before it has the override.
+      subclassLock.lock()
       let subclass: AnyClass = ensureSubclass(for: originalClass)
-      object_setClass(object, subclass)
       addSubclassOverride(subclass, originalClass, selector)
+      subclassLock.unlock()
+
+      object_setClass(object, subclass)
     }
   }
 
@@ -535,7 +541,12 @@ enum InstanceMethodInterceptor {
     return "\(Constants.subclassPrefix)\(originalClassName)"
   }
 
+  /// Guards the dynamic subclasses and their overrides, which all objects of a class share.
+  static let subclassLock = NSLock()
+
   /// Ensures a dynamic subclass exists and returns it.
+  ///
+  /// - Important: The caller must hold `subclassLock`. This function does not lock.
   static func ensureSubclass(for originalClass: AnyClass) -> AnyClass {
     let subclassName = subclassName(for: originalClass)
     if let existingClass = NSClassFromString(subclassName) {
@@ -551,24 +562,21 @@ enum InstanceMethodInterceptor {
     return subclass
   }
 
-  /// Tracks which subclass/selector pairs have been overridden.
+  /// Tracks which subclass/selector pairs have been overridden. Guarded by `subclassLock`.
   static var subclassSelectorOverrides: Set<String> = []
-  static let subclassSelectorOverridesLock = NSLock()
 
-  /// Keeps IMPs alive for dynamically added subclass methods. Guarded by `subclassMethodIMPsLock`.
+  /// Keeps IMPs alive for dynamically added subclass methods. Guarded by `subclassLock`.
   static var subclassMethodIMPs: [IMP] = []
-  static let subclassMethodIMPsLock = NSLock()
 
+  /// Overrides the method in the dynamic subclass, if it isn't overridden yet.
+  ///
+  /// - Important: The caller must hold `subclassLock`. This function does not lock.
   private static func addSubclassOverrideIfNeeded(subclass: AnyClass, originalClass: AnyClass, selector: Selector) {
     let key = "\(NSStringFromClass(subclass))|\(NSStringFromSelector(selector))"
 
-    subclassSelectorOverridesLock.lock()
-    if subclassSelectorOverrides.contains(key) {
-      subclassSelectorOverridesLock.unlock()
+    guard subclassSelectorOverrides.insert(key).inserted else {
       return
     }
-    subclassSelectorOverrides.insert(key)
-    subclassSelectorOverridesLock.unlock()
 
     guard let originalMethod = class_getInstanceMethod(originalClass, selector) else {
       ChouTi.assertFailure("Failed to get original method for subclass override") // impossible
@@ -590,10 +598,7 @@ enum InstanceMethodInterceptor {
     let methodTypeEncoding = method_getTypeEncoding(originalMethod)
     let newIMP = imp_implementationWithBlock(newImplementation)
     class_addMethod(subclass, selector, newIMP, methodTypeEncoding)
-
-    subclassMethodIMPsLock.lock()
     subclassMethodIMPs.append(newIMP)
-    subclassMethodIMPsLock.unlock()
   }
 
   /// Restores the original class if this instance is currently using our dynamic subclass.
