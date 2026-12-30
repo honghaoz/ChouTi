@@ -79,8 +79,8 @@ class InstanceMethodInterceptor_HooksTests: XCTestCase {
     let add: (_ object: TestObject, _ block: @escaping () -> Void) -> CancellableToken
     let call: (TestObject) -> Void
 
-    func makeObject() -> TestObject {
-      let object = TestObject()
+    func makeObject(of type: TestObject.Type = TestObject.self) -> TestObject {
+      let object = type.init()
       if isObservedByKVO {
         object.observation = object.observe(\.value) { _, _ in }
       }
@@ -327,6 +327,30 @@ class InstanceMethodInterceptor_HooksTests: XCTestCase {
         expect(object.callCount, interception.name) == 2
         expect(object_getClass(object) === originalClass, interception.name) == true
         expect(class_getMethodImplementation(TestObject.self, interception.selector) == originalImplementation, interception.name) == true
+      }
+    }
+  }
+
+  func test_addToDifferentObjects_fromSeveralThreads() throws {
+    let threadCount = 8
+    for interception in interceptions {
+      for _ in 0 ..< 50 {
+        // given: several objects of a class that was never intercepted
+        let newClass: AnyClass = try unwrap(objc_allocateClassPair(TestObject.self, "HooksTests_\(UUID().uuidString)", 0))
+        objc_registerClassPair(newClass)
+        let type = try unwrap(newClass as? TestObject.Type)
+        let objects = (0 ..< threadCount).map { _ in interception.makeObject(of: type) }
+        let blockCalls = objects.map { _ in Counter() }
+
+        // when: each thread adds a block to its own object, and calls the method
+        DispatchQueue.concurrentPerform(iterations: threadCount) { index in
+          _ = interception.add(objects[index]) { blockCalls[index].increment() }
+          interception.call(objects[index])
+        }
+
+        // then: each block is called once
+        expect(blockCalls.map(\.value), interception.name) == Array(repeating: 1, count: threadCount)
+        expect(objects.map(\.callCount), interception.name) == Array(repeating: 1, count: threadCount)
       }
     }
   }

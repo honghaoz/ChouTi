@@ -8,6 +8,7 @@
   - Fixed an issue that cancelling an interception on a KVO-observed object could stop the interceptions on other objects.
   - Fixed memory leaks when a block of `NSObject.intercept(selector:block:)` or a task of `MockClock` cancels itself.
   - Fixed a crash when `NSObject.intercept(selector:block:)` is called on the same object from several threads.
+  - Fixed an issue that an interception could be ignored when several threads intercept objects of the same class.
 
 ## [0.0.11](https://github.com/honghaoz/ChouTi/releases/tag/0.0.11) (2026-08-09)
 

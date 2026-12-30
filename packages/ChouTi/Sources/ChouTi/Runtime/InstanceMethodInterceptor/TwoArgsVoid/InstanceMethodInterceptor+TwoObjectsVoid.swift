@@ -121,6 +121,9 @@ extension InstanceMethodInterceptor {
     return optionalType.unwrap(arg).map { $0 as AnyObject }
   }
 
+  /// Overrides the method (two object arguments) in the dynamic subclass, if it isn't overridden yet.
+  ///
+  /// - Important: The caller must hold `subclassLock`. This function does not lock.
   private static func addSubclassOverrideWithTwoObjectsIfNeeded(
     subclass: AnyClass,
     originalClass: AnyClass,
@@ -128,10 +131,7 @@ extension InstanceMethodInterceptor {
   ) {
     let key = "\(NSStringFromClass(subclass))|\(NSStringFromSelector(selector))"
 
-    subclassSelectorOverridesLock.lock()
-    let isInserted = subclassSelectorOverrides.insert(key).inserted
-    subclassSelectorOverridesLock.unlock()
-    guard isInserted else {
+    guard subclassSelectorOverrides.insert(key).inserted else {
       return
     }
 
@@ -142,10 +142,7 @@ extension InstanceMethodInterceptor {
 
     let newIMP = makeIMPWithTwoObjects(selector: selector, originalIMP: method_getImplementation(originalMethod))
     class_addMethod(subclass, selector, newIMP, method_getTypeEncoding(originalMethod))
-
-    subclassMethodIMPsLock.lock()
     subclassMethodIMPs.append(newIMP)
-    subclassMethodIMPsLock.unlock()
   }
 
   /// Swizzles the original class method (two object arguments) when KVO has already swizzled the instance.
