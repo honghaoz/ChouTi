@@ -250,86 +250,15 @@ extension InstanceMethodInterceptor {
     addSubclassOverride: (_ subclass: AnyClass, _ originalClass: AnyClass, _ selector: Selector) -> Void,
     swizzleOriginalMethod: (_ originalClass: AnyClass, _ selector: Selector) -> Void
   ) -> CancellableToken {
-    guard let currentClass: AnyClass = object_getClass(object) else {
-      ChouTi.assertFailure("Failed to get current class") // impossible as object is not nil
-      return SimpleCancellableToken(cancel: { _ in })
-    }
-
-    let currentClassName = NSStringFromClass(currentClass)
-    let isKVOClass = isKVOClassName(currentClassName)
-
-    let state = state(for: object)
-
-    let originalClass: AnyClass
-    if let storedOriginalClass = state.originalClass {
-      originalClass = storedOriginalClass
-    } else if isKVOClass, let superClass = class_getSuperclass(currentClass) {
-      // KVO class, use the superclass as the original class.
-      let resolvedOriginalClass: AnyClass = resolveOriginalClass(from: superClass)
-      originalClass = resolvedOriginalClass
-      state.originalClass = resolvedOriginalClass
-    } else {
-      let resolvedOriginalClass: AnyClass = resolveOriginalClass(from: currentClass)
-      originalClass = resolvedOriginalClass
-      state.originalClass = resolvedOriginalClass
-    }
-
-    guard let originalMethod = class_getInstanceMethod(originalClass, selector) else {
-      ChouTi.assertFailure("Failed to find method for selector", metadata: [
-        "selector": NSStringFromSelector(selector),
-        "class": NSStringFromClass(originalClass),
-      ])
-      return SimpleCancellableToken(cancel: { _ in })
-    }
-
-    guard isVoidMethod(originalMethod, argumentCount: argumentCount) else {
-      ChouTi.assertFailure("intercept only supports void methods with \(argumentCount == 1 ? "one arg" : "\(argumentCount) args")", metadata: [
-        "selector": NSStringFromSelector(selector),
-        "class": NSStringFromClass(originalClass),
-      ])
-      return SimpleCancellableToken(cancel: { _ in })
-    }
-
-    guard state.hookBlocksBySelector[selector] == nil else {
-      ChouTi.assertFailure("intercept only supports one signature per selector; existing no-arg hook found", metadata: [
-        "selector": NSStringFromSelector(selector),
-        "class": NSStringFromClass(originalClass),
-      ])
-      return SimpleCancellableToken(cancel: { _ in })
-    }
-
-    let (token, needsSwizzle) = addHook(block, to: \.hookBlocksBySelectorWithArg, of: object, selector: selector)
-    guard needsSwizzle else {
-      return token
-    }
-
-    if isKVOClass {
-      // KVO already isa-swizzled this instance, patch the original method instead.
-      state.kvoSwizzledSelectors.insert(selector)
-
-      if state.kvoDeallocationTokens[selector] == nil {
-        let token = (object as? NSObject)?.onDeallocate {
-          decrementKVOCallbackCount(for: originalClass, selector: selector)
-        }
-        if let token {
-          state.kvoDeallocationTokens[selector] = token
-        }
-      }
-
-      // Atomic transaction: install the original-method swizzle (once) and bump the KVO refcount together, so a
-      // concurrent intercept/cancel on the same class/selector can never observe a half-applied state. See `kvoSwizzleLock`.
-      kvoSwizzleLock.lock()
-      swizzleOriginalMethod(originalClass, selector)
-      incrementKVOCallbackCount(for: originalClass, selector: selector)
-      kvoSwizzleLock.unlock()
-    } else {
-      // Non-KVO class, isa-swizzle to a dynamic subclass.
-      let subclass: AnyClass = ensureSubclass(for: originalClass)
-      object_setClass(object, subclass)
-      addSubclassOverride(subclass, originalClass, selector)
-    }
-
-    return token
+    addHook(
+      block,
+      to: \.hookBlocksBySelectorWithArg,
+      of: object,
+      selector: selector,
+      argumentCount: argumentCount,
+      addSubclassOverride: addSubclassOverride,
+      swizzleOriginalMethod: swizzleOriginalMethod
+    )
   }
 
   /// Invokes all hooks for a selector with arguments in registration order and ensures the original is called at most once.
@@ -363,7 +292,7 @@ extension InstanceMethodInterceptor {
       callOriginal(value)
     }
 
-    guard let hooks = state.hookBlocksBySelectorWithArg[selector], hooks.isEmpty == false else {
+    guard let hooks = state.withLock({ $0.hookBlocksBySelectorWithArg[selector] }), hooks.isEmpty == false else {
       callOriginalOnce(arg)
       return
     }
@@ -371,33 +300,5 @@ extension InstanceMethodInterceptor {
     for hook in hooks {
       hook.block(object, selector, arg, callOriginalOnce)
     }
-  }
-
-  /// Validates if a method is void and takes a number of arguments.
-  private static func isVoidMethod(_ method: Method, argumentCount: Int) -> Bool {
-    // the first two arguments are self and _cmd
-    guard method_getNumberOfArguments(method) == argumentCount + 2 else {
-      return false
-    }
-
-    let returnType = method_copyReturnType(method)
-    defer {
-      free(returnType)
-    }
-    if String(cString: returnType) != "v" {
-      return false
-    }
-
-    guard let selfType = method_copyArgumentType(method, 0),
-          let cmdType = method_copyArgumentType(method, 1)
-    else {
-      return false
-    }
-    defer {
-      free(selfType)
-      free(cmdType)
-    }
-
-    return String(cString: selfType) == "@" && String(cString: cmdType) == ":"
   }
 }
