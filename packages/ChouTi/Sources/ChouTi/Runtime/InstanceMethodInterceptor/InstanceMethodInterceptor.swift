@@ -48,6 +48,8 @@ public extension NSObject {
   /// are registered for the same selector, all interceptors run regardless of whether any of them calls `callOriginal`.
   /// The original implementation is executed at most once per invocation.
   ///
+  /// Several threads can intercept the same object, cancel its interceptions and call its methods at the same time.
+  ///
   /// - Parameters:
   ///   - selector: The selector to intercept. The selector must be a void method with no arguments.
   ///   - block: The block to call when the method is invoked. The block will be called with the object, the selector, and a callback to call the original method.
@@ -64,6 +66,8 @@ public extension NSObject {
   /// The interceptor receives a `callOriginal` callback that invokes the original implementation. If multiple interceptors
   /// are registered for the same selector, all interceptors run regardless of whether any of them calls `callOriginal`.
   /// The original implementation is executed at most once per invocation.
+  ///
+  /// Several threads can intercept the same object, cancel its interceptions and call its methods at the same time.
   ///
   /// - Parameters:
   ///   - selector: The selector to intercept. The selector must be a void method with a single argument.
@@ -83,6 +87,8 @@ public extension NSObject {
   /// The interceptor receives a `callOriginal` callback that invokes the original implementation. If multiple interceptors
   /// are registered for the same selector, all interceptors run regardless of whether any of them calls `callOriginal`.
   /// The original implementation is executed at most once per invocation.
+  ///
+  /// Several threads can intercept the same object, cancel its interceptions and call its methods at the same time.
   ///
   /// Example:
   /// ```swift
@@ -149,17 +155,39 @@ enum InstanceMethodInterceptor {
 
   private typealias VoidMethodIMP = @convention(c) (AnyObject, Selector) -> Void
 
+  /// The interception state of an object.
+  ///
+  /// An object's hooks can be added, cancelled and called on different threads, so the content is only accessible while
+  /// the state's lock is held.
   final class State {
-    /// The "true" original class for this instance (before any isa-swizzle).
-    var originalClass: AnyClass?
-    /// Hooks registered for each selector on this instance.
-    var hookBlocksBySelector: [Selector: [Hook<InstanceMethodInvokeBlock>]] = [:]
-    /// Hooks registered for each selector with arguments on this instance. Two arguments are passed as one value.
-    var hookBlocksBySelectorWithArg: [Selector: [Hook<InstanceMethodInvokeBlockWithArgAny>]] = [:]
-    /// Track selectors swizzled via KVO path for cleanup.
-    var kvoSwizzledSelectors: Set<Selector> = []
-    /// Track deallocation tokens for KVO swizzling cleanup.
-    var kvoDeallocationTokens: [Selector: CancellableToken] = [:]
+
+    struct Content {
+
+      /// The "true" original class for this instance (before any isa-swizzle).
+      var originalClass: AnyClass?
+
+      /// Hooks registered for each selector on this instance.
+      var hookBlocksBySelector: [Selector: [Hook<InstanceMethodInvokeBlock>]] = [:]
+
+      /// Hooks registered for each selector with arguments on this instance. Two arguments are passed as one value.
+      var hookBlocksBySelectorWithArg: [Selector: [Hook<InstanceMethodInvokeBlockWithArgAny>]] = [:]
+
+      /// Track selectors swizzled via KVO path for cleanup.
+      var kvoSwizzledSelectors: Set<Selector> = []
+
+      /// Track deallocation tokens for KVO swizzling cleanup.
+      var kvoDeallocationTokens: [Selector: CancellableToken] = [:]
+    }
+
+    private let lock = UnfairLock()
+    private var content = Content()
+
+    /// Accesses the content while the lock is held.
+    ///
+    /// - Important: The block must not run or release a hook. A hook can intercept the same object again, which needs the lock.
+    func withLock<R>(_ block: (inout Content) -> R) -> R {
+      lock.withLock { block(&content) }
+    }
   }
 
   enum AssociateKey {
@@ -185,28 +213,41 @@ enum InstanceMethodInterceptor {
 
   /// Intercepts a void, no-argument instance method on the given object.
   static func intercept(_ object: AnyObject, selector: Selector, block: @escaping InstanceMethodInvokeBlock) -> CancellableToken {
-    guard let currentClass: AnyClass = object_getClass(object) else {
-      ChouTi.assertFailure("Failed to get current class") // impossible as object is not nil
-      return SimpleCancellableToken(cancel: { _ in })
-    }
+    addHook(
+      block,
+      to: \.hookBlocksBySelector,
+      of: object,
+      selector: selector,
+      argumentCount: 0,
+      addSubclassOverride: addSubclassOverrideIfNeeded,
+      swizzleOriginalMethod: swizzleOriginalMethod
+    )
+  }
 
-    let currentClassName = NSStringFromClass(currentClass)
-    let isKVOClass = isKVOClassName(currentClassName)
-
+  /// Adds a hook to a table of hooks, and swizzles the method if it's the selector's first hook.
+  ///
+  /// - Parameters:
+  ///   - block: The block of the hook.
+  ///   - table: The table of the object's state to add the hook to.
+  ///   - object: The object that the hook is for.
+  ///   - selector: The selector of the method.
+  ///   - argumentCount: The number of arguments the method takes.
+  ///   - addSubclassOverride: Overrides the method in the dynamic subclass, for an object that KVO doesn't observe.
+  ///   - swizzleOriginalMethod: Swizzles the method of the original class, for an object that KVO observes.
+  /// - Returns: A token to remove the hook.
+  static func addHook<Block>(_ block: Block,
+                             to table: WritableKeyPath<State.Content, [Selector: [Hook<Block>]]>,
+                             of object: AnyObject,
+                             selector: Selector,
+                             argumentCount: Int,
+                             addSubclassOverride: (_ subclass: AnyClass, _ originalClass: AnyClass, _ selector: Selector) -> Void,
+                             swizzleOriginalMethod: (_ originalClass: AnyClass, _ selector: Selector) -> Void) -> CancellableToken
+  {
     let state = state(for: object)
 
-    let originalClass: AnyClass
-    if let storedOriginalClass = state.originalClass {
-      originalClass = storedOriginalClass
-    } else if isKVOClass, let superClass = class_getSuperclass(currentClass) {
-      // KVO class, use the superclass as the original class.
-      let resolvedOriginalClass: AnyClass = resolveOriginalClass(from: superClass)
-      originalClass = resolvedOriginalClass
-      state.originalClass = resolvedOriginalClass
-    } else {
-      let resolvedOriginalClass: AnyClass = resolveOriginalClass(from: currentClass)
-      originalClass = resolvedOriginalClass
-      state.originalClass = resolvedOriginalClass
+    guard let originalClass = originalClass(of: object, state: state) else {
+      ChouTi.assertFailure("Failed to get current class") // impossible as object is not nil
+      return SimpleCancellableToken(cancel: { _ in })
     }
 
     guard let originalMethod = class_getInstanceMethod(originalClass, selector) else {
@@ -217,79 +258,58 @@ enum InstanceMethodInterceptor {
       return SimpleCancellableToken(cancel: { _ in })
     }
 
-    guard isVoidNoArgsMethod(originalMethod) else {
-      ChouTi.assertFailure("intercept only supports void methods with no args", metadata: [
+    guard isVoidMethod(originalMethod, argumentCount: argumentCount) else {
+      let arguments = switch argumentCount {
+      case 0:
+        "no args"
+      case 1:
+        "one arg"
+      default:
+        "\(argumentCount) args"
+      }
+      ChouTi.assertFailure("intercept only supports void methods with \(arguments)", metadata: [
         "selector": NSStringFromSelector(selector),
         "class": NSStringFromClass(originalClass),
       ])
       return SimpleCancellableToken(cancel: { _ in })
     }
 
-    guard state.hookBlocksBySelectorWithArg[selector] == nil else {
-      ChouTi.assertFailure("intercept only supports one signature per selector; existing hook with arguments found", metadata: [
-        "selector": NSStringFromSelector(selector),
-        "class": NSStringFromClass(originalClass),
-      ])
-      return SimpleCancellableToken(cancel: { _ in })
-    }
+    let hook = Hook(block)
 
-    let (token, needsSwizzle) = addHook(block, to: \.hookBlocksBySelector, of: object, selector: selector)
-    guard needsSwizzle else {
-      return token
-    }
-
-    if isKVOClass {
-      // KVO already isa-swizzled this instance, patch the original method instead.
-      state.kvoSwizzledSelectors.insert(selector)
-
-      if state.kvoDeallocationTokens[selector] == nil {
-        // observe deallocation to handle deallocation before token cancellation
-        //
-        // the instance can deallocate without its tokens being cancelled, and then `removeHook` doesn't decrement the
-        // callback count.
-        let token = (object as? NSObject)?.onDeallocate {
-          decrementKVOCallbackCount(for: originalClass, selector: selector)
-        }
-        if let token {
-          state.kvoDeallocationTokens[selector] = token
-        }
+    // atomic transaction: add the hook and swizzle the method together, so a concurrent cancel can't revert the class
+    // in between.
+    let isAdded = state.withLock { content in
+      if content[keyPath: table][selector] != nil {
+        content[keyPath: table][selector]?.append(hook)
+        return true
       }
 
-      // atomic transaction: install the original-method swizzle (once) and bump the KVO refcount together, so a
-      // concurrent intercept/cancel on the same class/selector can never observe a half-applied state. See `kvoSwizzleLock`.
-      kvoSwizzleLock.lock()
-      swizzleOriginalMethod(originalClass: originalClass, selector: selector)
-      incrementKVOCallbackCount(for: originalClass, selector: selector)
-      kvoSwizzleLock.unlock()
-    } else {
-      // Non-KVO class, isa-swizzle to a dynamic subclass.
-      let subclass: AnyClass = ensureSubclass(for: originalClass)
-      object_setClass(object, subclass)
-      addSubclassOverrideIfNeeded(subclass: subclass, originalClass: originalClass, selector: selector)
+      guard content.hookBlocksBySelector[selector] == nil, content.hookBlocksBySelectorWithArg[selector] == nil else {
+        return false // the other table has hooks for the selector
+      }
+
+      content[keyPath: table][selector] = [hook]
+      content.originalClass = originalClass
+      swizzle(
+        object,
+        content: &content,
+        originalClass: originalClass,
+        selector: selector,
+        addSubclassOverride: addSubclassOverride,
+        swizzleOriginalMethod: swizzleOriginalMethod
+      )
+      return true
     }
 
-    return token
-  }
+    guard isAdded else {
+      ChouTi.assertFailure("intercept only supports one signature per selector; existing \(argumentCount == 0 ? "hook with arguments" : "no-arg hook") found", metadata: [
+        "selector": NSStringFromSelector(selector),
+        "class": NSStringFromClass(originalClass),
+      ])
+      return SimpleCancellableToken(cancel: { _ in })
+    }
 
-  /// Adds a hook to a table of hooks.
-  ///
-  /// - Parameters:
-  ///   - block: The block of the hook.
-  ///   - table: The table of the object's state to add the hook to.
-  ///   - object: The object that the hook is for.
-  ///   - selector: The selector of the method.
-  /// - Returns: A token to remove the hook, and whether it's the selector's first hook in the table.
-  static func addHook<Block>(_ block: Block,
-                             to table: ReferenceWritableKeyPath<State, [Selector: [Hook<Block>]]>,
-                             of object: AnyObject,
-                             selector: Selector) -> (token: CancellableToken, isFirst: Bool)
-  {
-    let state = state(for: object)
-    let isFirst = state[keyPath: table][selector] == nil
-    let hook = Hook(block)
-    state[keyPath: table][selector, default: []].append(hook)
-
-    let token = SimpleCancellableToken(cancelOnDeallocate: false) { [weak object, weak hook] _ in
+    return SimpleCancellableToken(cancelOnDeallocate: false) { [weak object, weak hook] _ in
       guard let object, let hook else {
         return
       }
@@ -298,44 +318,99 @@ enum InstanceMethodInterceptor {
         removeHook(hook, from: table, of: object, selector: selector)
       }
     }
-    return (token, isFirst)
+  }
+
+  /// Returns the class that the object has without any isa-swizzle.
+  private static func originalClass(of object: AnyObject, state: State) -> AnyClass? {
+    if let originalClass = state.withLock({ $0.originalClass }) {
+      return originalClass
+    }
+
+    guard let currentClass: AnyClass = object_getClass(object) else {
+      return nil
+    }
+    if isKVOClassName(NSStringFromClass(currentClass)), let superClass = class_getSuperclass(currentClass) {
+      // KVO class, use the superclass as the original class.
+      return resolveOriginalClass(from: superClass)
+    }
+    return resolveOriginalClass(from: currentClass)
+  }
+
+  /// Makes calls of a method on the object run its hooks.
+  private static func swizzle(_ object: AnyObject,
+                              content: inout State.Content,
+                              originalClass: AnyClass,
+                              selector: Selector,
+                              addSubclassOverride: (_ subclass: AnyClass, _ originalClass: AnyClass, _ selector: Selector) -> Void,
+                              swizzleOriginalMethod: (_ originalClass: AnyClass, _ selector: Selector) -> Void)
+  {
+    if let currentClass = object_getClass(object), isKVOClassName(NSStringFromClass(currentClass)) {
+      // KVO already isa-swizzled this instance, patch the original method instead.
+      content.kvoSwizzledSelectors.insert(selector)
+
+      if content.kvoDeallocationTokens[selector] == nil {
+        // observe deallocation to handle deallocation before token cancellation
+        //
+        // the instance can deallocate without its tokens being cancelled, and then `removeHook` doesn't decrement the
+        // callback count.
+        let token = (object as? NSObject)?.onDeallocate {
+          decrementKVOCallbackCount(for: originalClass, selector: selector)
+        }
+        if let token {
+          content.kvoDeallocationTokens[selector] = token
+        }
+      }
+
+      // atomic transaction: install the original-method swizzle (once) and bump the KVO refcount together, so a
+      // concurrent intercept/cancel on the same class/selector can never observe a half-applied state. See `kvoSwizzleLock`.
+      kvoSwizzleLock.lock()
+      swizzleOriginalMethod(originalClass, selector)
+      incrementKVOCallbackCount(for: originalClass, selector: selector)
+      kvoSwizzleLock.unlock()
+    } else {
+      // Non-KVO class, isa-swizzle to a dynamic subclass.
+      let subclass: AnyClass = ensureSubclass(for: originalClass)
+      object_setClass(object, subclass)
+      addSubclassOverride(subclass, originalClass, selector)
+    }
   }
 
   /// Removes a hook from a table of hooks, and cleans up swizzling if it's the last hook.
   private static func removeHook<Block>(_ hook: Hook<Block>,
-                                        from table: ReferenceWritableKeyPath<State, [Selector: [Hook<Block>]]>,
+                                        from table: WritableKeyPath<State.Content, [Selector: [Hook<Block>]]>,
                                         of object: AnyObject,
                                         selector: Selector)
   {
-    let state = state(for: object)
-    guard var hooks = state[keyPath: table][selector] else {
-      return
-    }
+    state(for: object).withLock { content in
+      guard var hooks = content[keyPath: table][selector] else {
+        return
+      }
 
-    hooks.removeAll { $0 === hook }
+      hooks.removeAll { $0 === hook }
 
-    if hooks.isEmpty {
-      state[keyPath: table].removeValue(forKey: selector)
+      guard hooks.isEmpty else {
+        content[keyPath: table][selector] = hooks
+        return
+      }
+      content[keyPath: table].removeValue(forKey: selector)
 
-      if let originalClass = state.originalClass, state.kvoSwizzledSelectors.contains(selector) {
+      if let originalClass = content.originalClass, content.kvoSwizzledSelectors.contains(selector) {
         decrementKVOCallbackCount(for: originalClass, selector: selector)
-        state.kvoSwizzledSelectors.remove(selector)
+        content.kvoSwizzledSelectors.remove(selector)
       }
 
-      if let deallocToken = state.kvoDeallocationTokens[selector] {
+      if let deallocToken = content.kvoDeallocationTokens[selector] {
         deallocToken.cancel()
-        state.kvoDeallocationTokens.removeValue(forKey: selector)
+        content.kvoDeallocationTokens.removeValue(forKey: selector)
       }
-    } else {
-      state[keyPath: table][selector] = hooks
-    }
 
-    guard state.hookBlocksBySelector.isEmpty, state.hookBlocksBySelectorWithArg.isEmpty else {
-      return
-    }
+      guard content.hookBlocksBySelector.isEmpty, content.hookBlocksBySelectorWithArg.isEmpty else {
+        return
+      }
 
-    revertToOriginalClassIfNeeded(object: object, originalClass: state.originalClass)
-    state.originalClass = nil
+      revertToOriginalClassIfNeeded(object: object, originalClass: content.originalClass)
+      content.originalClass = nil
+    }
   }
 
   /// Invokes all hooks for a selector in registration order and ensures the original is called at most once.
@@ -366,7 +441,7 @@ enum InstanceMethodInterceptor {
       callOriginal()
     }
 
-    guard let hooks = state.hookBlocksBySelector[selector], hooks.isEmpty == false else {
+    guard let hooks = state.withLock({ $0.hookBlocksBySelector[selector] }), hooks.isEmpty == false else {
       callOriginalOnce()
       return
     }
@@ -563,7 +638,7 @@ enum InstanceMethodInterceptor {
   /// the wrong original IMP.
   ///
   /// A caller performing a transaction must hold this lock across the whole unit of work:
-  /// - `intercept` (and `interceptWithArg`) hold it across `swizzleOriginalMethod` + `incrementKVOCallbackCount`.
+  /// - `swizzle` holds it across `swizzleOriginalMethod` + `incrementKVOCallbackCount`.
   /// - `decrementKVOCallbackCount` holds it across the decrement + restore.
   ///
   /// `swizzleOriginalMethod` and `incrementKVOCallbackCount` therefore do not lock internally, they assume it is held.
@@ -634,7 +709,7 @@ enum InstanceMethodInterceptor {
   /// Decrement KVO usage count and restore the original method when it reaches zero.
   ///
   /// Acquires `kvoSwizzleLock` for the whole decrement + restore so it is atomic with respect to the
-  /// swizzle + increment transaction in `intercept` / `interceptWithArg`.
+  /// swizzle + increment transaction in `swizzle`.
   static func decrementKVOCallbackCount(for originalClass: AnyClass, selector: Selector) {
     let key = methodKey(originalClass: originalClass, selector: selector)
 
@@ -668,9 +743,10 @@ enum InstanceMethodInterceptor {
 
   // MARK: - Method Signature Validation
 
-  /// Validates if a method is a void, no-argument method.
-  private static func isVoidNoArgsMethod(_ method: Method) -> Bool {
-    guard method_getNumberOfArguments(method) == 2 else {
+  /// Validates if a method is void and takes a number of arguments.
+  private static func isVoidMethod(_ method: Method, argumentCount: Int) -> Bool {
+    // the first two arguments are self and _cmd
+    guard method_getNumberOfArguments(method) == argumentCount + 2 else {
       return false
     }
 

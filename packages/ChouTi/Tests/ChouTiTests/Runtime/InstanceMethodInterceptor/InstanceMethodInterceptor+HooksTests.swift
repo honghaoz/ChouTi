@@ -36,23 +36,37 @@ import ChouTiTest
 
 class InstanceMethodInterceptor_HooksTests: XCTestCase {
 
+  /// A counter that several threads can increment.
+  private final class Counter {
+
+    var value: Int { lock.withLock { count } }
+
+    private let lock = UnfairLock()
+    private var count = 0
+
+    func increment() {
+      lock.withLock { count += 1 }
+    }
+  }
+
   private final class TestObject: NSObject {
 
     @objc dynamic var value: Int = 0
     var observation: NSKeyValueObservation?
 
-    private(set) var callCount = 0
+    var callCount: Int { calls.value }
+    private let calls = Counter()
 
     @objc dynamic func run() {
-      callCount += 1
+      calls.increment()
     }
 
     @objc dynamic func run(_ value: Int) {
-      callCount += 1
+      calls.increment()
     }
 
     @objc dynamic func run(_ object: NSObject, with other: NSObject) {
-      callCount += 1
+      calls.increment()
     }
   }
 
@@ -276,6 +290,76 @@ class InstanceMethodInterceptor_HooksTests: XCTestCase {
       // then: it has the changes
       expect(calls, interception.name) == [1, 2, 1, 3]
       expect(object.callCount, interception.name) == 2
+    }
+  }
+
+  // MARK: - Several Threads
+
+  func test_addAndCancel_fromSeveralThreads() {
+    let threadCount = 8
+    for interception in interceptions {
+      let originalImplementation = class_getMethodImplementation(TestObject.self, interception.selector)
+
+      for _ in 0 ..< 100 {
+        let object = interception.makeObject()
+        let originalClass: AnyClass? = object_getClass(object)
+        let blockCalls = Counter()
+        let tokens = (0 ..< threadCount).map { _ in Box<CancellableToken?>(nil) }
+
+        // when: several threads add a block to the object
+        DispatchQueue.concurrentPerform(iterations: threadCount) { index in
+          tokens[index].value = interception.add(object) { blockCalls.increment() }
+        }
+        interception.call(object)
+
+        // then: a call runs all blocks, and the original method once
+        expect(blockCalls.value, interception.name) == threadCount
+        expect(object.callCount, interception.name) == 1
+
+        // when: several threads cancel the blocks
+        DispatchQueue.concurrentPerform(iterations: threadCount) { index in
+          tokens[index].value?.cancel()
+        }
+        interception.call(object)
+
+        // then: only the original method is called, and the object and its class are as before
+        expect(blockCalls.value, interception.name) == threadCount
+        expect(object.callCount, interception.name) == 2
+        expect(object_getClass(object) === originalClass, interception.name) == true
+        expect(class_getMethodImplementation(TestObject.self, interception.selector) == originalImplementation, interception.name) == true
+      }
+    }
+  }
+
+  func test_addCallAndCancel_fromSeveralThreads() {
+    let threadCount = 8
+    let roundCount = 200
+    for interception in interceptions {
+      let originalImplementation = class_getMethodImplementation(TestObject.self, interception.selector)
+      let object = interception.makeObject()
+      let originalClass: AnyClass? = object_getClass(object)
+      let missedCalls = Counter()
+
+      // when: several threads add a block, call the method and cancel the block, over and over
+      DispatchQueue.concurrentPerform(iterations: threadCount) { _ in
+        for _ in 0 ..< roundCount {
+          let blockCalls = Counter()
+          let token = interception.add(object) { blockCalls.increment() }
+          interception.call(object)
+          if blockCalls.value == 0 {
+            missedCalls.increment()
+          }
+          token.cancel()
+        }
+      }
+
+      // then: each call ran the block that its thread added, and the original method once
+      expect(missedCalls.value, interception.name) == 0
+      expect(object.callCount, interception.name) == threadCount * roundCount
+
+      // then: the object and its class are as before
+      expect(object_getClass(object) === originalClass, interception.name) == true
+      expect(class_getMethodImplementation(TestObject.self, interception.selector) == originalImplementation, interception.name) == true
     }
   }
 }

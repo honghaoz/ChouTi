@@ -375,7 +375,9 @@ class InstanceMethodInterceptorTests: XCTestCase {
     let originalClassName = getClassName(object)
 
     // seed a single-arg hook for the same selector
-    _ = InstanceMethodInterceptor.addHook({ _, _, _, _ in }, to: \.hookBlocksBySelectorWithArg, of: object, selector: #selector(TestObject.foo))
+    InstanceMethodInterceptor.state(for: object).withLock {
+      $0.hookBlocksBySelectorWithArg[#selector(TestObject.foo)] = [InstanceMethodInterceptor.Hook { _, _, _, _ in }]
+    }
 
     var hookCount = 0
     var assertionMessage: String?

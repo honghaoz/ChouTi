@@ -92,9 +92,9 @@ class InstanceMethodInterceptor_SingleIntVoidTests: XCTestCase {
   }
 
   private func installMismatchedHook(on object: TestObject, selector: Selector, wrongValue: Any) {
-    InstanceMethodInterceptor.state(for: object).hookBlocksBySelectorWithArg[selector] = [
-      InstanceMethodInterceptor.Hook { _, _, _, callOriginal in callOriginal(wrongValue) },
-    ]
+    InstanceMethodInterceptor.state(for: object).withLock {
+      $0.hookBlocksBySelectorWithArg[selector] = [InstanceMethodInterceptor.Hook { _, _, _, callOriginal in callOriginal(wrongValue) }]
+    }
   }
 
   final class TestObjectSubclass: TestObject {
@@ -374,7 +374,9 @@ class InstanceMethodInterceptor_SingleIntVoidTests: XCTestCase {
     let originalClassName = getClassName(object)
 
     // seed a no-arg hook for the same selector
-    _ = InstanceMethodInterceptor.addHook({ _, _, _ in }, to: \.hookBlocksBySelector, of: object, selector: #selector(TestObject.withArg(_:)))
+    InstanceMethodInterceptor.state(for: object).withLock {
+      $0.hookBlocksBySelector[#selector(TestObject.withArg(_:))] = [InstanceMethodInterceptor.Hook { _, _, _ in }]
+    }
 
     var hookCount = 0
     var assertionMessage: String?

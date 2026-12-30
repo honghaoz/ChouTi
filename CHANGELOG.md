@@ -7,6 +7,7 @@
   - Added `shear(xAngle:yAngle:)` to `CGAffineTransform` to shear by angles.
   - Fixed an issue that cancelling an interception on a KVO-observed object could stop the interceptions on other objects.
   - Fixed memory leaks when a block of `NSObject.intercept(selector:block:)` or a task of `MockClock` cancels itself.
+  - Fixed a crash when `NSObject.intercept(selector:block:)` is called on the same object from several threads.
 
 ## [0.0.11](https://github.com/honghaoz/ChouTi/releases/tag/0.0.11) (2026-08-09)
 
