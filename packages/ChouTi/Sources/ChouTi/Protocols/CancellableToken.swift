@@ -120,6 +120,10 @@ public final class SimpleCancellableToken: CancellableToken, CustomStringConvert
 
   private let cancelOnDeallocate: Bool
   private let cancelBlock: (SimpleCancellableToken) -> Void
+
+  private let lock = UnfairLock()
+
+  /// Whether the token is cancelled. Guarded by `lock`.
   private var isCancelled: Bool = false
 
   /// Initializes a `SimpleCancellableToken`.
@@ -141,12 +145,15 @@ public final class SimpleCancellableToken: CancellableToken, CustomStringConvert
   ///
   /// If the token is already cancelled, this method does nothing.
   ///
-  /// This method is not thread-safe. The cancel block is called on the same thread as the cancel method is called.
+  /// This method is thread-safe. The cancel block is called once, on the thread that cancels the token first.
   public func cancel() {
-    guard !isCancelled else {
+    let isFirstCancel = lock.withLock {
+      defer { isCancelled = true }
+      return !isCancelled
+    }
+    guard isFirstCancel else {
       return
     }
-    isCancelled = true
     cancelBlock(self)
   }
 

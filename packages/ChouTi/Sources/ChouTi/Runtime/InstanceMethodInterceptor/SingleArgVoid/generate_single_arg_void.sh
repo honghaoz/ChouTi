@@ -74,6 +74,9 @@ extension InstanceMethodInterceptor {
 
   private typealias VoidMethodWith${name}IMP = @convention(c) (AnyObject, Selector, ${swift_type}) -> Void
 
+  /// Overrides the method (single argument) in the dynamic subclass, if it isn't overridden yet.
+  ///
+  /// - Important: The caller must hold \`subclassLock\`. This function does not lock.
   static func addSubclassOverrideWith${name}IfNeeded(
     subclass: AnyClass,
     originalClass: AnyClass,
@@ -81,13 +84,9 @@ extension InstanceMethodInterceptor {
   ) {
     let key = "\(NSStringFromClass(subclass))|\(NSStringFromSelector(selector))"
 
-    subclassSelectorOverridesLock.lock()
-    if subclassSelectorOverrides.contains(key) {
-      subclassSelectorOverridesLock.unlock()
+    guard subclassSelectorOverrides.insert(key).inserted else {
       return
     }
-    subclassSelectorOverrides.insert(key)
-    subclassSelectorOverridesLock.unlock()
 
     guard let originalMethod = class_getInstanceMethod(originalClass, selector) else {
       ChouTi.assertFailure("Failed to get original method for subclass override") // impossible
@@ -109,10 +108,7 @@ ${cast_body}
     let methodTypeEncoding = method_getTypeEncoding(originalMethod)
     let newIMP = imp_implementationWithBlock(newImplementation)
     class_addMethod(subclass, selector, newIMP, methodTypeEncoding)
-
-    subclassMethodIMPsLock.lock()
     subclassMethodIMPs.append(newIMP)
-    subclassMethodIMPsLock.unlock()
   }
 
   /// Swizzles the original class method (single argument) when KVO has already swizzled the instance.
