@@ -367,10 +367,16 @@ class InstanceMethodInterceptor_HooksTests: XCTestCase {
       // when: several threads add a block, call the method and cancel the block, over and over
       DispatchQueue.concurrentPerform(iterations: threadCount) { _ in
         for _ in 0 ..< roundCount {
+          // other threads' calls run the block too, so count only this thread's call
+          let thread = Thread.current
           let blockCalls = Counter()
-          let token = interception.add(object) { blockCalls.increment() }
+          let token = interception.add(object) {
+            if Thread.current === thread {
+              blockCalls.increment()
+            }
+          }
           interception.call(object)
-          if blockCalls.value == 0 {
+          if blockCalls.value != 1 {
             missedCalls.increment()
           }
           token.cancel()

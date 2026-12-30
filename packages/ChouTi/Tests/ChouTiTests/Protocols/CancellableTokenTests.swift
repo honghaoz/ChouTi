@@ -160,6 +160,23 @@ final class SimpleCancellableTokenTests: XCTestCase {
     expect(cancelCount) == 1
   }
 
+  func test_cancel_fromSeveralThreads() {
+    for _ in 0 ..< 200 {
+      // given: a token
+      let lock = UnfairLock()
+      var cancelCount = 0
+      let token = SimpleCancellableToken { _ in
+        lock.withLock { cancelCount += 1 }
+      }
+
+      // when: several threads cancel it
+      DispatchQueue.concurrentPerform(iterations: 8) { _ in token.cancel() }
+
+      // then: the cancel block is called once
+      expect(cancelCount) == 1
+    }
+  }
+
   func test_doubleCancelPrevention_manualThenDeallocate() {
     var cancelCount = 0
     var token: SimpleCancellableToken! = SimpleCancellableToken(cancelOnDeallocate: true) { _ in
